@@ -2,12 +2,14 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pool } from './index.js';
+import { dbSchema } from '../config.js';
 
 const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../migrations');
 
 export async function migrate(log = console.log) {
   const c = await pool.connect();
   try {
+    if (dbSchema !== 'public') await c.query(`CREATE SCHEMA IF NOT EXISTS "${dbSchema}"`);
     await c.query('CREATE TABLE IF NOT EXISTS _migrations (name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ DEFAULT now())');
     await c.query('SELECT pg_advisory_lock(424242)');
     const files = (await fs.readdir(dir)).filter((f) => f.endsWith('.sql')).sort();

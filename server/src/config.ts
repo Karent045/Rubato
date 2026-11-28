@@ -51,6 +51,8 @@ const schema = z.object({
   ADMIN_PASSWORD: z.string().default(''),
   // true for external managed Postgres that requires TLS (Supabase, Neon, Render external URL)
   DATABASE_SSL: bool(false),
+  // Postgres schema for all Rubato tables. Default in production: "rubato" (keeps clear of other apps' tables in a shared DB)
+  DATABASE_SCHEMA: z.string().regex(/^[a-z_][a-z0-9_]*$/).optional(),
 });
 
 // Render provides the public hostname automatically
@@ -59,6 +61,7 @@ if (!env.WEBAPP_URL && env.RENDER_EXTERNAL_HOSTNAME) env.WEBAPP_URL = `https://$
 if (!env.CORS_ORIGINS && env.WEBAPP_URL) env.CORS_ORIGINS = env.WEBAPP_URL;
 export const config = schema.parse(env);
 export const isProd = config.NODE_ENV === 'production';
+export const dbSchema = config.DATABASE_SCHEMA ?? (isProd ? 'rubato' : 'public');
 
 if (isProd) {
   for (const k of ['JWT_SECRET', 'MEDIA_SECRET', 'ADMIN_JWT_SECRET'] as const) {

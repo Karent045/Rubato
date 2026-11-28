@@ -1,9 +1,10 @@
 import pg from 'pg';
-import { config } from '../config.js';
+import { config, dbSchema } from '../config.js';
 
 pg.types.setTypeParser(20, (v) => Number(v)); // BIGINT -> number (ids fit safely)
 
-export const pool = new pg.Pool({ connectionString: config.DATABASE_URL, max: 15, ssl: config.DATABASE_SSL ? { rejectUnauthorized: false } : undefined });
+export const pool = new pg.Pool({ connectionString: config.DATABASE_URL, max: 15, ssl: config.DATABASE_SSL ? { rejectUnauthorized: false } : undefined,
+  options: dbSchema === 'public' ? undefined : `-c search_path=${dbSchema}` });
 
 export async function q<T = any>(text: string, params: unknown[] = []): Promise<T[]> {
   const r = await pool.query(text, params as any[]);
