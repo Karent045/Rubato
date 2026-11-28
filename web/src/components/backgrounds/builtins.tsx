@@ -1,7 +1,7 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { usePlayer } from '@/store/player';
-import { useCanvasLoop, type BgProps } from './useLoop';
+import { useCanvasLoop, musicLevel, type BgProps } from './useLoop';
 
 const EMBER = '255,77,109';
 
@@ -167,15 +167,43 @@ export function StillBg() {
   return <div className="absolute inset-0 bg-[radial-gradient(90%_70%_at_15%_0%,#3a0d1a,transparent_60%),radial-gradient(70%_60%_at_100%_100%,#2e0a14,transparent_60%),#0a0507]" />;
 }
 
-/** Custom background: a looped muted video, a GIF converted to video, or an image with slow drift. */
-export function MediaBg({ kind, url, poster, paused }: BgProps & { kind: 'video' | 'image'; url: string; poster?: string | null }) {
-  if (kind === 'image') {
-    return <div className="absolute inset-0 overflow-hidden bg-[#0a0507]"><img src={url} alt="" className="absolute inset-0 h-full w-full object-cover" style={{ animation: paused ? undefined : 'kenburns 50s ease-in-out infinite alternate' }} /></div>;
-  }
+/**
+ * Custom background: a looped muted video, a GIF converted to video, or an image with slow drift.
+ * Graded to the app's burgundy palette (tint + vignette) and gently "breathing" with the music:
+ * only transform/opacity change, so it stays smooth on phones.
+ */
+export function MediaBg({ kind, url, poster, paused, preview }: BgProps & { kind: 'video' | 'image'; url: string; poster?: string | null }) {
+  const media = useRef<HTMLDivElement>(null);
+  const glow = useRef<HTMLDivElement>(null);
+  const vid = useRef<HTMLVideoElement | null>(null);
+  useEffect(() => {
+    if (preview || paused) return;
+    let raf = 0; let last = 0; let lv = 0;
+    const loop = (now: number) => {
+      raf = requestAnimationFrame(loop);
+      if (now - last < 33 || document.hidden) return; last = now;
+      lv += (musicLevel() - lv) * 0.25;
+      if (media.current) media.current.style.transform = `scale(${(1.06 + lv * 0.05).toFixed(4)})`;
+      if (glow.current) glow.current.style.opacity = (0.25 + lv * 0.6).toFixed(3);
+    };
+    raf = requestAnimationFrame(loop);
+    const vis = () => { const v = vid.current; if (!v) return; document.hidden ? v.pause() : v.play().catch(() => {}); };
+    document.addEventListener('visibilitychange', vis);
+    return () => { cancelAnimationFrame(raf); document.removeEventListener('visibilitychange', vis); };
+  }, [paused, preview]);
   return (
     <div className="absolute inset-0 overflow-hidden bg-[#0a0507]">
-      <video key={url} src={url} poster={poster ?? undefined} className="absolute inset-0 h-full w-full object-cover" muted loop playsInline autoPlay={!paused} preload="auto"
-        ref={(v) => { if (!v) return; v.muted = true; paused ? v.pause() : v.play().catch(() => {}); }} />
+      <div ref={media} className="absolute inset-0" style={{ transform: 'scale(1.06)', willChange: preview ? undefined : 'transform' }}>
+        {kind === 'image'
+          ? <img src={url} alt="" className="absolute inset-0 h-full w-full object-cover" style={{ animation: paused ? undefined : 'kenburns 50s ease-in-out infinite alternate' }} />
+          : <video key={url} src={url} poster={poster ?? undefined} className="absolute inset-0 h-full w-full object-cover" muted loop playsInline autoPlay={!paused} preload="auto" disablePictureInPicture
+              ref={(v) => { vid.current = v; if (!v) return; v.muted = true; v.volume = 0; paused ? v.pause() : v.play().catch(() => {}); }} />}
+      </div>
+      {/* burgundy grade + vignette so any clip matches the app */}
+      <div className="absolute inset-0 mix-blend-soft-light" style={{ background: 'linear-gradient(160deg, rgba(255,77,109,.35), rgba(70,8,24,.55))' }} />
+      <div className="absolute inset-0" style={{ background: 'radial-gradient(120% 90% at 50% 40%, transparent 45%, rgba(10,5,7,.75) 100%)' }} />
+      <div ref={glow} className="absolute inset-0 mix-blend-screen" style={{ opacity: 0.25, background: 'radial-gradient(60% 45% at 50% 100%, rgba(255,77,109,.35), transparent 70%)' }} />
+      <div className="absolute inset-x-0 bottom-0 h-1/3 bg-gradient-to-t from-[#0a0507]/80 to-transparent" />
     </div>
   );
 }
