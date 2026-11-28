@@ -48,8 +48,9 @@ const last = (m: string) => [...calls].reverse().find((c) => c.method === m)?.pa
 
 test('/start greets and offers to open the Mini App', async () => {
   await msg({ text: '/start', entities: [{ type: 'bot_command', offset: 0, length: 6 }] });
-  const p = last('sendMessage');
-  assert.match(p.text, /Привет, Маша/);
+  const p = last('sendPhoto') ?? last('sendMessage');
+  assert.match(p.caption ?? p.text, /Привет, Маша/);
+  assert.equal(p.photo, 'https://music.example.com/bot-banner.jpg', 'welcome banner');
   assert.equal(p.reply_markup.inline_keyboard[0][0].web_app.url, 'https://music.example.com/');
   const [u] = await q('SELECT * FROM users WHERE tg_id=7');
   assert.ok(u, 'user registered in the shared DB');
@@ -131,4 +132,19 @@ test('desktop sign-in in the bot: /start shows a check code and needs an explici
   await cb(`dlok:${code}`);
   const [after] = await q('SELECT user_id FROM login_requests WHERE code=$1', [code]);
   assert.ok(after.user_id, 'confirmed by the button');
+});
+
+test('plain text = song search; /top; inline mode shares tracks with a «Слушать» button', async () => {
+  const [t] = await q(`SELECT id, title FROM tracks WHERE status='ready' AND visibility='public' LIMIT 1`);
+  const word = t ? (t.title.split(/\s+/).find((w: string) => w.length > 3) ?? t.title) : 'night drive';
+  await msg({ text: word });
+  const p = last('sendMessage');
+  assert.match(p.text, /нашёл|ничего не нашлось/);
+  if (/нашёл/.test(p.text)) assert.ok(p.reply_markup.inline_keyboard.flat().some((b: any) => /^(tc|scc):/.test(b.callback_data ?? '')));
+  await msg({ text: '/top', entities: [{ type: 'bot_command', offset: 0, length: 4 }] });
+  assert.match(last('sendMessage').text, /Популярное|Чарт/);
+  await bot.handleUpdate({ update_id: upd++, inline_query: { id: 'iq1', from, query: word, offset: '' } } as any);
+  const iq = last('answerInlineQuery');
+  assert.ok(Array.isArray(iq.results));
+  if (iq.results.length) assert.match(iq.results[0].reply_markup.inline_keyboard[0][0].url, /^https:\/\/t\.me\/rubato_test_bot\?start(app)?=(track|sc)_/);
 });

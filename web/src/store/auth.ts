@@ -14,9 +14,9 @@ interface AuthState {
 
 function routeFromStartParam(p: string | null): string | null {
   if (!p) return null;
-  const m = /^(track|playlist|profile|room|upload)_?([A-Za-z0-9-]*)$/.exec(p);
+  const m = /^(track|playlist|profile|room|upload|sc)_?([A-Za-z0-9-]*)$/.exec(p);
   if (!m) return null;
-  return m[1] === 'profile' ? `/u/${m[2]}` : m[1] === 'upload' ? '/upload' : `/${m[1]}/${m[2]}`;
+  return m[1] === 'profile' ? `/u/${m[2]}` : m[1] === 'upload' ? '/upload' : m[1] === 'sc' ? `/play/sc/${m[2]}` : `/${m[1]}/${m[2]}`;
 }
 
 export const useAuth = create<AuthState>((set, get) => ({

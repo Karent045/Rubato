@@ -20,6 +20,7 @@ import roomRoutes from './routes/rooms.js';
 import adminRoutes from './routes/admin.js';
 import mediaRoutes from './routes/media.js';
 import catalogRoutes from './routes/catalog.js';
+import waveRoutes from './routes/wave.js';
 
 export async function buildApp(opts: { logger?: boolean } = {}) {
   const app = Fastify({
@@ -62,6 +63,6 @@ export async function buildApp(opts: { logger?: boolean } = {}) {
   }
 
   for (const r of [authRoutes, meRoutes, trackRoutes, libraryRoutes, uploadRoutes, playlistRoutes, searchRoutes,
-    statsRoutes, socialRoutes, roomRoutes, adminRoutes, mediaRoutes, catalogRoutes]) await app.register(r);
+    statsRoutes, socialRoutes, roomRoutes, adminRoutes, mediaRoutes, catalogRoutes, waveRoutes]) await app.register(r);
   return app;
 }

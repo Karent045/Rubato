@@ -4,7 +4,7 @@ import type { Track } from '@/lib/types';
 import { api } from '@/lib/api';
 
 export type Repeat = 'off' | 'all' | 'one';
-export interface PlayContext { type: 'playlist' | 'library' | 'favorites' | 'history' | 'search' | 'mood' | 'artist' | 'radio' | 'track' | 'home' | 'profile' | 'room'; id?: string; title?: string }
+export interface PlayContext { type: 'playlist' | 'library' | 'favorites' | 'history' | 'search' | 'mood' | 'artist' | 'radio' | 'track' | 'home' | 'profile' | 'room' | 'wave'; id?: string; title?: string }
 
 interface PlayerState {
   queue: Track[]; index: number; original: Track[] | null;
@@ -75,11 +75,13 @@ export const usePlayer = create<PlayerState>((set, get) => ({
   next: (auto = false) => {
     const s = get();
     if (!s.queue.length) return;
+    // «Моя волна»: skipping a track in the first 30 s is a (weak) signal
+    if (!auto && s.context?.type === 'wave' && s.position < 30000 && s.queue[s.index]) api('/api/wave/feedback', { body: { track_id: s.queue[s.index].id, value: 'skip' } }).catch(() => {});
     if (auto && s.repeat === 'one') { set((x) => ({ position: 0, startAt: 0, loadNonce: x.loadNonce + 1, playing: true })); return; }
     if (auto && s.sleepEndOfTrack) { set({ playing: false, sleepEndOfTrack: false }); return; }
     if (s.index + 1 < s.queue.length) { set((x) => ({ index: x.index + 1, position: 0, startAt: 0, loadNonce: x.loadNonce + 1, playing: true })); return; }
     if (s.repeat === 'all') { set((x) => ({ index: 0, position: 0, startAt: 0, loadNonce: x.loadNonce + 1, playing: true })); return; }
-    if (s.radio) {
+    if (s.radio || s.context?.type === 'wave') {
       get().extendWithRadio().then((ok) => {
         if (ok) set((x) => ({ index: x.index + 1, position: 0, startAt: 0, loadNonce: x.loadNonce + 1, playing: true }));
         else set({ playing: false });
@@ -161,8 +163,10 @@ export const usePlayer = create<PlayerState>((set, get) => ({
     if (!cur || s.radioLoading) return false;
     set({ radioLoading: true });
     try {
-      const exclude = s.queue.slice(-100).map((t) => t.id).join(',');
-      const more = await api<Track[]>(`/api/radio?seed=${cur.id}&exclude=${exclude}&limit=15`);
+      const exclude = s.queue.slice(-150).map((t) => t.id).join(',');
+      const more = s.context?.type === 'wave'
+        ? (await api<{ items: Track[] }>(`/api/wave?limit=10&exclude=${exclude}${s.context.id ? `&mood=${s.context.id}` : ''}`)).items
+        : await api<Track[]>(`/api/radio?seed=${cur.id}&exclude=${exclude}&limit=15`);
       const add = more.filter(isPlayable);
       if (!add.length) return false;
       set((x) => ({ queue: [...x.queue, ...add], original: x.original ? [...x.original, ...add] : null, context: x.context ?? { type: 'radio', title: 'Радио' } }));

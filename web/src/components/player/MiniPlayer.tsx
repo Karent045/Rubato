@@ -7,6 +7,7 @@ import { usePlayer } from '@/store/player';
 import { Cover } from '../ui';
 import { ThinProgress, SeekSlider } from './Waveform';
 import { TransportControls, VolumeControl } from './Controls';
+import { LikeButton, DislikeButton } from '../LikeButton';
 import { toggleFavorite } from '@/lib/actions';
 import { haptic } from '@/lib/telegram';
 import { useUI } from '@/store/ui';
@@ -25,14 +26,23 @@ export function MiniPlayer() {
           <motion.div key="mini" initial={{ y: 90, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 90, opacity: 0 }}
             className="fixed inset-x-2 z-40 lg:hidden" style={{ bottom: 'calc(var(--nav-h) + var(--safe-bottom) + 6px)' }}>
             <div className="overflow-hidden rounded-[22px] glass-strong shadow-card">
-              <motion.div drag="x" dragConstraints={{ left: 0, right: 0 }} dragElastic={0.25} onDragEnd={(_, i) => { if (i.offset.x < -70) { next(); haptic(); } }}
-                className="flex h-[var(--mini-h)] items-center gap-3 px-2.5" onClick={() => setFull(true)}>
+              {/* swipe ← next, → previous, ↑ open the full player */}
+              <motion.div drag dragConstraints={{ left: 0, right: 0, top: 0, bottom: 0 }} dragElastic={{ left: 0.3, right: 0.3, top: 0.25, bottom: 0.05 }} dragSnapToOrigin
+                onDragEnd={(_, i) => {
+                  const { x, y } = i.offset;
+                  if (y < -45 && Math.abs(y) > Math.abs(x)) { setFull(true); haptic('light'); }
+                  else if (x < -70) { next(); haptic(); }
+                  else if (x > 70) { usePlayer.getState().prev(); haptic(); }
+                }}
+                className="flex h-[var(--mini-h)] touch-none items-center gap-3 px-2.5" onClick={() => setFull(true)}>
                 <Cover src={t.cover_url} seed={t.id} className={clsx('h-11 w-11 transition', playing && 'shadow-glow')} rounded="rounded-xl" />
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-sm font-semibold">{t.title}</div>
-                  <div className="truncate text-xs text-fog">{t.artist}</div>
-                </div>
-                <button onClick={(e) => { e.stopPropagation(); toggleFavorite(t); }} className={clsx('btn-icon h-10 w-10', t.is_favorite && 'text-ember')} aria-label="Любимое"><Heart className={clsx('h-5 w-5', t.is_favorite && 'fill-ember')} /></button>
+                <AnimatePresence mode="wait" initial={false}>
+                  <motion.div key={t.id} initial={{ opacity: 0, x: 14 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -14 }} transition={{ duration: 0.2 }} className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-semibold">{t.title}</div>
+                    <div className="truncate text-xs text-fog">{t.artist}</div>
+                  </motion.div>
+                </AnimatePresence>
+                <span onClick={(e) => e.stopPropagation()}><LikeButton track={t} size="sm" /></span>
                 <button onClick={(e) => { e.stopPropagation(); haptic('medium'); toggle(); }} className="btn-icon h-10 w-10 text-snow" aria-label={playing ? 'Пауза' : 'Играть'}>
                   {playing ? <Pause className="h-6 w-6 fill-current" /> : <Play className="h-6 w-6 fill-current" />}
                 </button>
@@ -55,7 +65,8 @@ export function MiniPlayer() {
                   <Link href={`/track/${t.id}`} className="block truncate font-semibold hover:underline">{t.title}</Link>
                   <Link href={`/artist/${encodeURIComponent(t.artist)}`} className="block truncate text-sm text-fog hover:text-snow">{t.artist}</Link>
                 </div>
-                <button onClick={() => toggleFavorite(t)} className={clsx('btn-icon h-10 w-10', t.is_favorite && 'text-ember')} aria-label="Любимое"><Heart className={clsx('h-5 w-5', t.is_favorite && 'fill-ember')} /></button>
+                <DislikeButton track={t} size="sm" />
+                <LikeButton track={t} size="sm" />
               </div>
               <div className="flex flex-col items-center gap-0.5">
                 <TransportControls compact />

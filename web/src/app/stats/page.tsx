@@ -23,7 +23,7 @@ export default function StatsPage() {
   if (error && !data) return <ErrorBox error={error} retry={reload} />;
   return (
     <div className="space-y-8">
-      <PageTitle title="Статистика" subtitle="Как вы слушаете музыку" />
+      <PageTitle title="Статистика" subtitle="Как вы слушаете музыку" right={<Link href="/wrapped" className="btn-primary h-11">✨ Итоги</Link>} />
       <Segmented value={days} onChange={setDays} options={[{ value: '7', label: '7 дней' }, { value: '30', label: '30 дней' }, { value: '365', label: 'Год' }]} />
       {!data ? <PageLoader /> : data.all_time.plays === 0 ? <Empty icon={<Headphones className="h-7 w-7" />} title="Пока нет данных" text="Послушайте пару треков — статистика появится здесь." /> : <>
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">

@@ -8,6 +8,8 @@ import { BarChart3, Clock, Disc3, Heart, Home, Library, Palette, Plus, Search, S
 import { useAuth } from '@/store/auth';
 import { usePlayer } from '@/store/player';
 import { engine } from '@/lib/engine';
+import { initWave } from '@/lib/wave';
+import { initHotkeys } from '@/lib/hotkeys';
 import { initTelegram, backButton, inTelegram } from '@/lib/telegram';
 import { MiniPlayer } from './player/MiniPlayer';
 import { FullPlayer } from './player/FullPlayer';
@@ -128,7 +130,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const [booted, setBooted] = useState(false);
 
-  useEffect(() => { initTelegram(); engine.init(); useAuth.getState().boot().finally(() => setBooted(true)); }, []);
+  useEffect(() => { initTelegram(); engine.init(); initWave(); initHotkeys((p) => router.push(p)); useAuth.getState().boot().finally(() => setBooted(true)); }, []);
   // deep link from Telegram start_param (t.me/bot?startapp=track_ID)
   useEffect(() => { if (status === 'authed' && startPath) { router.replace(startPath); useAuth.setState({ startPath: null }); } }, [status, startPath, router]);
   // Telegram BackButton on inner pages

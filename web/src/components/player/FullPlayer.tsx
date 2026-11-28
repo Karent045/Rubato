@@ -16,6 +16,7 @@ import { Queue, RadioBadge } from './Queue';
 import { ScSlot, ScTapHint } from './SoundCloudHost';
 import { isSoundCloud } from '@/lib/soundcloud';
 import { toggleFavorite } from '@/lib/actions';
+import { LikeButton, DislikeButton } from '../LikeButton';
 import { backButton, haptic } from '@/lib/telegram';
 import { fmtTime } from '@/lib/format';
 
@@ -97,9 +98,8 @@ function FullPlayerInner() {
                 <motion.h2 key={t.id} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="truncate font-display text-2xl font-bold sm:text-3xl">{t.title}</motion.h2>
                 <Link href={`/artist/${encodeURIComponent(t.artist)}`} onClick={() => setFull(false)} className="truncate text-base text-fog hover:text-snow">{t.artist}</Link>
               </div>
-              <button onClick={() => toggleFavorite(t)} className={clsx('btn-icon h-12 w-12', t.is_favorite && 'text-ember')} aria-label="В любимые">
-                <Heart className={clsx('h-6 w-6', t.is_favorite && 'fill-ember')} />
-              </button>
+              <DislikeButton track={t} />
+              <LikeButton track={t} />
             </div>
 
             {isSoundCloud(t) ? (

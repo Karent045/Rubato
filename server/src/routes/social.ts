@@ -51,9 +51,10 @@ export default async function socialRoutes(app: FastifyInstance) {
 }
 
 export function resolveStartParam(param: string): { type: string; id: string; path: string } | null {
-  const m = /^(track|playlist|profile|room|upload)_?([A-Za-z0-9-]*)$/.exec(param ?? '');
+  const m = /^(track|playlist|profile|room|upload|sc)_?([A-Za-z0-9-]*)$/.exec(param ?? '');
   if (!m) return null;
   const [, type, id] = m;
-  const path = type === 'profile' ? `/u/${id}` : type === 'upload' ? '/upload' : `/${type}/${id}`;
+  if (type === 'sc' && !/^\d{1,20}$/.test(id)) return null;
+  const path = type === 'profile' ? `/u/${id}` : type === 'upload' ? '/upload' : type === 'sc' ? `/play/sc/${id}` : `/${type}/${id}`;
   return { type, id, path };
 }

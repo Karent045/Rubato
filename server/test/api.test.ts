@@ -675,3 +675,27 @@ test('desktop sign-in request: pending → approved in the bot → session issue
   assert.equal((await api(null)('GET', `/api/auth/request/${r.code}`)).status, 404, 'cannot be used twice');
   assert.equal((await api(null)('GET', '/api/auth/request/bad')).status, 400);
 });
+
+test('«Моя волна»: personal batch, dislike removes the track for good, skip never overrides a like', async () => {
+  const { q } = await import('../src/db/index.js');
+  const w1 = await api(A)('GET', '/api/wave?limit=10');
+  assert.equal(w1.status, 200);
+  assert.ok(w1.body.items.length > 0, 'something to play');
+  assert.ok(w1.body.items.every((t: any) => t.status === 'ready'));
+  const titles = w1.body.items.map((t: any) => t.title.toLowerCase());
+  assert.equal(new Set(titles).size, titles.length, 'no repeats inside a batch');
+  const victim = w1.body.items[0];
+  assert.equal((await api(A)('POST', '/api/wave/feedback', { track_id: victim.id, value: 'dislike' })).status, 200);
+  for (let i = 0; i < 5; i++) {
+    const w = await api(A)('GET', '/api/wave?limit=25');
+    assert.ok(!w.body.items.some((t: any) => t.id === victim.id), 'disliked track never comes back');
+  }
+  const liked = w1.body.items[1] ?? w1.body.items[0];
+  await api(A)('POST', '/api/wave/feedback', { track_id: liked.id, value: 'like' });
+  await api(A)('POST', '/api/wave/feedback', { track_id: liked.id, value: 'skip' });
+  const [fb] = await q(`SELECT value FROM track_feedback tf JOIN users u ON u.id=tf.user_id WHERE u.tg_id=111 AND tf.track_id=$1`, [liked.id]);
+  assert.equal(fb.value, 2, 'a quick skip after a like keeps the like');
+  const ex = w1.body.items.map((t: any) => t.id).join(',');
+  const w2 = await api(A)('GET', `/api/wave?limit=10&exclude=${ex}`);
+  assert.ok(!w2.body.items.some((t: any) => ex.split(',').includes(t.id)), 'exclude works (endless stream without repeats)');
+});

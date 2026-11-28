@@ -6,6 +6,7 @@ import { useApi } from '@/lib/api';
 import { usePlayer } from '@/store/player';
 import { useUI } from '@/store/ui';
 import { Cover, EqBars, ErrorBox, SectionHead, Shelf, Skeleton, Empty } from '@/components/ui';
+import { WaveCard } from '@/components/WaveCard';
 import { TrackCard, PlaylistCard } from '@/components/Cards';
 import { TrackList } from '@/components/TrackRow';
 import { greeting, fmtTime } from '@/lib/format';
@@ -32,6 +33,16 @@ export default function HomePage() {
         </div>
         <Link href="/profile" className="lg:hidden"><Cover src={data.user.avatar_url} seed={data.user.name} className="h-11 w-11" rounded="rounded-full" /></Link>
       </header>
+
+      <WaveCard moods={data.moods} />
+
+      {data.recent.length >= 3 && (
+        <Link href="/wrapped" className="group flex items-center gap-4 overflow-hidden rounded-[24px] bg-gradient-to-r from-wine-500/60 via-ember/30 to-transparent p-4 ring-1 ring-white/[0.06] transition hover:ring-ember/40">
+          <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-white/10 text-2xl transition group-hover:scale-110">✨</span>
+          <span className="min-w-0 flex-1"><span className="block font-display font-bold">Ваши итоги</span><span className="block truncate text-sm text-fog-300">Минуты, любимые исполнители и ваш музыкальный характер</span></span>
+          <span className="text-fog transition group-hover:translate-x-1">→</span>
+        </Link>
+      )}
 
       {hero && <Hero track={hero} resume={data.continue?.track.id === hero.id ? data.continue.position_ms : 0} label={data.continue?.track.id === hero.id ? 'Продолжить прослушивание' : data.recent[0]?.id === hero.id ? 'Недавно звучало' : 'Для вас'} list={data.continue ? [data.continue.track, ...data.recent.filter((t) => t.id !== hero.id)] : [hero, ...data.recent.filter((t) => t.id !== hero.id)]} />}
 

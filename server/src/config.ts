@@ -73,13 +73,13 @@ if (isProd) {
   if (config.DEV_AUTH) throw new Error('DEV_AUTH must be disabled in production');
 }
 
-export function shareLinks(kind: 'track' | 'playlist' | 'profile' | 'room', id: string) {
+export function shareLinks(kind: 'track' | 'playlist' | 'profile' | 'room' | 'sc', id: string) {
   const param = `${kind}_${id}`;
   return {
     telegram: config.BOT_MAIN_APP
       ? `https://t.me/${config.BOT_USERNAME}?startapp=${param}`
       : `https://t.me/${config.BOT_USERNAME}?start=${param}`,
     bot: `https://t.me/${config.BOT_USERNAME}?start=${param}`,
-    web: `${config.WEBAPP_URL}/${kind === 'profile' ? 'u' : kind}/${id}`,
+    web: kind === 'sc' ? `${config.WEBAPP_URL}/play/sc/${id}` : `${config.WEBAPP_URL}/${kind === 'profile' ? 'u' : kind}/${id}`,
   };
 }

@@ -42,6 +42,27 @@ async function userOf(ctx: Context): Promise<UserRow | null> {
 
 const appBtn = (label: string, p: string) => openAppKeyboard(label, p);
 
+/** Music search for the bot (chat + inline): public tracks in Rubato first, then the wider catalogue. */
+interface Found { kind: 'track' | 'sc'; id: string; title: string; artist: string; duration_ms: number; thumb: string | null; preview?: boolean }
+async function findMusic(query: string, limit = 8): Promise<Found[]> {
+  const term = `%${query.trim().toLowerCase()}%`;
+  const local = await q<TrackRow>(`SELECT t.* FROM tracks t JOIN users u ON u.id=t.owner_id WHERE t.status='ready' AND t.visibility='public' AND NOT u.is_banned
+    AND (t.kind='audio' OR t.source='soundcloud_embed') AND (lower(t.title) LIKE $1 OR lower(t.artist) LIKE $1)
+    ORDER BY t.play_count DESC, coalesce((t.embed->>'sc_plays')::bigint,0) DESC LIMIT $2`, [term, limit]);
+  const out: Found[] = local.map((t) => ({ kind: 'track', id: t.id, title: t.title, artist: t.artist, duration_ms: t.duration_ms, thumb: t.cover_key ? coverUrl(t.cover_key) : null }));
+  if (out.length < limit && soundCloudSearchEnabled()) {
+    const seen = new Set(out.map((f) => f.title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')));
+    for (const r of await searchSoundCloud(query, 15).catch(() => [])) {
+      const k = r.title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+      if (seen.has(k) || r.preview_only) continue; seen.add(k);
+      out.push({ kind: 'sc', id: r.sc_id, title: r.title, artist: r.artist, duration_ms: r.duration_ms, thumb: r.artwork });
+      if (out.length >= limit) break;
+    }
+  }
+  return out;
+}
+const foundButton = (f: Found) => ({ text: `▶️ ${f.title} — ${f.artist}`.slice(0, 60), callback_data: f.kind === 'track' ? `tc:${f.id}` : `scc:${f.id}` });
+
 async function sendTrackCard(ctx: Context, u: UserRow, id: string) {
   let t: TrackRow;
   try { t = await getTrackFor(id, u.id); } catch (e) {
@@ -53,6 +74,30 @@ async function sendTrackCard(ctx: Context, u: UserRow, id: string) {
   if (canSave(t, u.id)) kb.row().text('📁 В плей-лист', `addpl:${t.id}`);
   const text = `🎵 <b>${esc(t.title)}</b>\n${esc(t.artist)}${t.duration_ms ? ` · ${fmtDur(t.duration_ms)}` : ''}\n\nДобавил(а): ${esc(owner ? displayName(owner) : '—')}`;
   return ctx.reply(text, { parse_mode: 'HTML', reply_markup: kb });
+}
+
+async function sendTop(ctx: Context) {
+  const rows = await q<TrackRow>(`SELECT t.* FROM tracks t WHERE t.status='ready' AND t.visibility='public' AND t.source='soundcloud_embed' AND t.embed->'curated' ? 'hits'
+    ORDER BY (t.embed->>'sc_plays')::bigint DESC NULLS LAST LIMIT 10`);
+  if (!rows.length) return ctx.reply('🔥 Чарт ещё собирается — загляните чуть позже.');
+  const kb = new InlineKeyboard();
+  rows.forEach((t, i) => kb.text(`${i + 1}. ${t.title} — ${t.artist}`.slice(0, 60), `tc:${t.id}`).row());
+  kb.add(...(appBtn('🎧 Слушать всё в приложении', '/').inline_keyboard[0]));
+  return ctx.reply('🔥 <b>Популярное сейчас</b>\nНажмите на трек:', { parse_mode: 'HTML', reply_markup: kb });
+}
+function sendWaveInfo(ctx: Context) {
+  return ctx.reply('🌊 <b>Моя волна</b> — бесконечный поток музыки под ваш вкус.\nЛайки и пропуски делают его точнее. Откройте приложение и нажмите ▶ на карточке «Моя волна».',
+    { parse_mode: 'HTML', reply_markup: appBtn('🌊 Включить волну', '/') });
+}
+
+async function replySearch(ctx: Context, query: string) {
+  await ctx.replyWithChatAction('typing').catch(() => {});
+  const found = await findMusic(query, 7);
+  if (!found.length) return ctx.reply(`🔎 По запросу «${esc(query.slice(0, 60))}» ничего не нашлось. Попробуйте иначе — например, «исполнитель название».`, { parse_mode: 'HTML' });
+  const kb = new InlineKeyboard();
+  for (const f of found) kb.add(foundButton(f) as any).row();
+  kb.add(...(appBtn('🔎 Ещё в приложении', `/search?q=${encodeURIComponent(query.slice(0, 60))}`).inline_keyboard[0]));
+  return ctx.reply(`🔎 <b>${esc(query.slice(0, 60))}</b> — нашёл ${found.length}:`, { parse_mode: 'HTML', reply_markup: kb });
 }
 
 async function sendPlaylistCard(ctx: Context, u: UserRow, id: string) {
@@ -74,6 +119,11 @@ async function handleStartParam(ctx: Context, u: UserRow, param: string) {
   }
   const r = resolveStartParam(param);
   if (!r) return false;
+  if (r.type === 'sc') {
+    try { const t = await saveSoundCloudFromApi(u.id, r.id, false); await sendTrackCard(ctx, u, t.id); }
+    catch { await ctx.reply('😕 Этот трек сейчас недоступен.'); }
+    return true;
+  }
   if (r.type === 'track') await sendTrackCard(ctx, u, r.id);
   else if (r.type === 'playlist') await sendPlaylistCard(ctx, u, r.id);
   else if (r.type === 'profile') await ctx.reply('👤 Музыкальный профиль', { reply_markup: appBtn('Открыть профиль', r.path) });
@@ -107,12 +157,17 @@ const HELP = `🎧 <b>${config.APP_NAME}</b> — ваша музыкальная
 <b>Что я умею</b>
 • Пришлите аудиофайл (MP3, M4A, AAC, WAV, FLAC, OGG) — добавлю в библиотеку
 • Пришлите своё видео — извлеку звуковую дорожку
-• Пришлите ссылку SoundCloud — трек появится в библиотеке и будет играть прямо в приложении
+• Пришлите ссылку на трек — он появится в медиатеке и будет играть прямо в приложении
 • Пришлите ссылку TikTok — найду этот звук и добавлю его в плеер
 • Пришлите ссылку на трек или плей-лист платформы — открою его
+• Напишите название песни — найду и добавлю в один тап
+• В любом чате: @${config.BOT_USERNAME} название — поделиться треком
 
 <b>Команды</b>
 /music — открыть платформу
+/wave — моя волна
+/top — популярное сейчас
+/search — найти песню
 /library — моя библиотека
 /playlists — мои плей-листы
 /favorites — избранное
@@ -165,10 +220,15 @@ export function createBot() {
     const param = ctx.match?.trim();
     if (param === 'login') return sendLoginLink(ctx, u);
     if (param && (await handleStartParam(ctx, u, param))) return;
-    await ctx.reply(`Привет, ${esc(u.first_name || 'друг')}! 👋\n\nЭто <b>${config.APP_NAME}</b> — ваша личная музыкальная платформа: плеер, плей-листы, тексты песен и обмен треками с друзьями.\n\nПришлите мне аудио или видео, чтобы добавить музыку, или откройте приложение.`,
-      { parse_mode: 'HTML', reply_markup: appBtn('🎧 Открыть музыку', '/').row().text('❓ Помощь', 'help') });
+    const text = `Привет, ${esc(u.first_name || 'друг')}! 👋\n\n<b>${config.APP_NAME}</b> — вся музыка прямо в Telegram.\n\n🔎 Напишите название песни — найду\n🌊 «Моя волна» — бесконечный поток под ваш вкус\n💿 Плейлисты, подборки, живые фоны\n👥 Слушайте вместе с друзьями`;
+    const kb = appBtn('🎧 Открыть Rubato', '/').row().text('🔥 Популярное', 'top').text('🌊 Моя волна', 'wave').row().text('❓ Что я умею', 'help');
+    // banner is optional: if Telegram can't fetch it (e.g. local dev), fall back to text
+    try { if (!canUseWebAppButtons()) throw 0; await ctx.replyWithPhoto(webAppUrl('/bot-banner.jpg'), { caption: text, parse_mode: 'HTML', reply_markup: kb }); }
+    catch { await ctx.reply(text, { parse_mode: 'HTML', reply_markup: kb }); }
   });
   bot.command('help', (ctx) => ctx.reply(HELP, { parse_mode: 'HTML' }));
+  bot.callbackQuery('top', async (ctx) => { await ctx.answerCallbackQuery(); if (await userOf(ctx)) await sendTop(ctx); });
+  bot.callbackQuery('wave', async (ctx) => { await ctx.answerCallbackQuery(); if (await userOf(ctx)) await sendWaveInfo(ctx); });
   bot.callbackQuery('help', async (ctx) => { await ctx.answerCallbackQuery(); await ctx.reply(HELP, { parse_mode: 'HTML' }); });
   bot.command('music', async (ctx) => { if (await userOf(ctx)) await ctx.reply('🎧 Ваша музыка ждёт', { reply_markup: appBtn('Открыть платформу', '/') }); });
   bot.command('upload', async (ctx) => {
@@ -350,6 +410,26 @@ export function createBot() {
     } catch (e: any) { await ctx.answerCallbackQuery({ text: `Не удалось: ${e.message}`, show_alert: true }); }
   });
 
+  // a search result tapped: show the track card (▶️ Слушать, в библиотеку, в плей-лист)
+  bot.callbackQuery(/^tc:([A-Za-z0-9_-]{4,20})$/, async (ctx) => {
+    const u = await userOf(ctx); if (!u) return;
+    await ctx.answerCallbackQuery();
+    await sendTrackCard(ctx, u, ctx.match[1]);
+  });
+  bot.callbackQuery(/^scc:(\d{1,20})$/, async (ctx) => {
+    const u = await userOf(ctx); if (!u) return;
+    try { const t = await saveSoundCloudFromApi(u.id, ctx.match[1], false); await ctx.answerCallbackQuery(); await sendTrackCard(ctx, u, t.id); }
+    catch (e: any) { await ctx.answerCallbackQuery({ text: e.message ?? 'Трек недоступен', show_alert: true }); }
+  });
+  bot.command('top', async (ctx) => { if (await userOf(ctx)) await sendTop(ctx); });
+  bot.command('wave', async (ctx) => { if (await userOf(ctx)) await sendWaveInfo(ctx); });
+  bot.command('search', async (ctx) => {
+    if (!(await userOf(ctx))) return;
+    const query = (ctx.match ?? '').toString().trim();
+    if (!query) return ctx.reply('🔎 Напишите название песни или исполнителя — просто сообщением, без команды.');
+    return replySearch(ctx, query);
+  });
+
   bot.callbackQuery(/^dlok:([A-Za-z0-9_-]{16,40})$/, async (ctx) => {
     const u = await userOf(ctx); if (!u) return;
     const r = await one(`UPDATE login_requests SET user_id=$2 WHERE code=$1 AND user_id IS NULL AND used_at IS NULL AND expires_at > now() RETURNING code`, [ctx.match[1], u.id]);
@@ -417,28 +497,34 @@ export function createBot() {
 Нашёл — выберите трек, и он появится у вас в медиатеке и в плеере:`, { parse_mode: 'HTML', reply_markup: kb });
     }
     if (text.startsWith('/')) return ctx.reply('Неизвестная команда. /help — список команд.');
-    await ctx.reply('Пришлите аудиофайл, видео, ссылку TikTok или ссылку на трек — или откройте приложение.', { reply_markup: appBtn('🎧 Открыть', '/') });
+    // any other text = "find me this song"
+    if (text.trim().length >= 2 && text.length <= 100 && !/https?:\/\//.test(text)) return replySearch(ctx, text.trim());
+    await ctx.reply('Пришлите название песни, аудиофайл, видео или ссылку на трек — или откройте приложение.', { reply_markup: appBtn('🎧 Открыть', '/') });
   });
 
   // Inline mode: @bot <query> — share your tracks into any chat
+  // Inline mode: @bot <song> in ANY chat → share a track with a "▶️ Слушать" button (enable it in BotFather: /setinline)
   bot.on('inline_query', async (ctx) => {
     const u = await upsertTgUser({ id: ctx.from.id, first_name: ctx.from.first_name, last_name: ctx.from.last_name, username: ctx.from.username });
     if (u.is_banned) return ctx.answerInlineQuery([], { cache_time: 60 });
-    const term = `%${ctx.inlineQuery.query.trim().toLowerCase()}%`;
-    const rows = await q<TrackRow>(`SELECT t.* FROM tracks t WHERE t.status='ready' AND t.kind='audio' AND t.visibility <> 'private'
-      AND (t.owner_id=$1 OR EXISTS (SELECT 1 FROM library_items li WHERE li.user_id=$1 AND li.track_id=t.id))
-      AND (lower(t.title) LIKE $2 OR lower(t.artist) LIKE $2) ORDER BY t.play_count DESC LIMIT 20`, [u.id, term]);
-    const results: InlineQueryResultArticle[] = rows.map((t) => {
-      const links = shareLinks('track', t.id);
-      const thumb = config.PUBLIC_API_URL ? coverUrl(t.cover_key) : null;
+    const query = ctx.inlineQuery.query.trim();
+    let found: Found[];
+    if (query.length < 2) {
+      const rows = await q<TrackRow>(`SELECT t.* FROM tracks t WHERE t.status='ready' AND t.visibility='public' AND t.source='soundcloud_embed' AND t.embed->'curated' ? 'hits'
+        ORDER BY (t.embed->>'sc_plays')::bigint DESC NULLS LAST LIMIT 15`);
+      found = rows.map((t) => ({ kind: 'track' as const, id: t.id, title: t.title, artist: t.artist, duration_ms: t.duration_ms, thumb: t.cover_key ? coverUrl(t.cover_key) : null }));
+    } else found = await findMusic(query, 15);
+    const results: InlineQueryResultArticle[] = found.map((f) => {
+      const links = shareLinks(f.kind === 'track' ? 'track' : 'sc', f.id);
+      const thumb = f.thumb && /^https:\/\//.test(f.thumb) ? f.thumb : config.PUBLIC_API_URL && f.thumb ? `${config.PUBLIC_API_URL}${f.thumb}` : null;
       return {
-        type: 'article', id: t.id, title: t.title, description: `${t.artist} · ${fmtDur(t.duration_ms)}`,
+        type: 'article', id: `${f.kind}:${f.id}`.slice(0, 64), title: f.title, description: `${f.artist}${f.duration_ms ? ` · ${fmtDur(f.duration_ms)}` : ''}`,
         ...(thumb ? { thumbnail_url: thumb } : {}),
-        input_message_content: { message_text: `🎵 <b>${esc(t.title)}</b> — ${esc(t.artist)}\n${links.telegram}`, parse_mode: 'HTML' },
-        reply_markup: new InlineKeyboard().url('▶️ Слушать', links.telegram),
+        input_message_content: { message_text: `🎵 <b>${esc(f.title)}</b> — ${esc(f.artist)}`, parse_mode: 'HTML' },
+        reply_markup: new InlineKeyboard().url('▶️ Слушать в Rubato', links.telegram),
       };
     });
-    await ctx.answerInlineQuery(results, { cache_time: 10, is_personal: true, button: { text: 'Только треки «по ссылке» и публичные', start_parameter: 'help' } });
+    await ctx.answerInlineQuery(results, { cache_time: 30, is_personal: false, button: { text: query.length < 2 ? '🔥 Популярное — или начните вводить название' : '🎧 Открыть Rubato', start_parameter: 'inline' } });
   });
 
   return bot;
@@ -446,7 +532,10 @@ export function createBot() {
 
 export async function setupBotProfile(bot: Bot) {
   await bot.api.setMyCommands([
-    { command: 'music', description: 'Открыть музыкальную платформу' },
+    { command: 'music', description: '🎧 Открыть Rubato' },
+    { command: 'wave', description: '🌊 Моя волна' },
+    { command: 'top', description: '🔥 Популярное сейчас' },
+    { command: 'search', description: '🔎 Найти песню' },
     { command: 'library', description: 'Моя библиотека' },
     { command: 'playlists', description: 'Мои плей-листы' },
     { command: 'favorites', description: 'Избранное' },
@@ -456,5 +545,8 @@ export async function setupBotProfile(bot: Bot) {
     { command: 'login', description: 'Вход с компьютера' },
     { command: 'help', description: 'Помощь' },
   ]);
-  if (canUseWebAppButtons()) await bot.api.setChatMenuButton({ menu_button: { type: 'web_app', text: 'Музыка', web_app: { url: webAppUrl('/') } } });
+  if (canUseWebAppButtons()) await bot.api.setChatMenuButton({ menu_button: { type: 'web_app', text: '🎧 Rubato', web_app: { url: webAppUrl('/') } } });
+  // what people see in an empty chat / in the bot's profile
+  await bot.api.setMyDescription('🎧 Rubato — вся музыка прямо в Telegram.\n\n🔎 Напишите название песни — найду\n🌊 «Моя волна» — бесконечный поток под ваш вкус\n💿 Плейлисты, подборки под настроение, живые фоны\n👥 Слушайте вместе с друзьями\n\nБесплатно. Нажмите «Старт» 👇').catch(() => {});
+  await bot.api.setMyShortDescription('Музыка прямо в Telegram: поиск, «Моя волна», плейлисты и совместное прослушивание. Бесплатно.').catch(() => {});
 }

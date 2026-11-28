@@ -51,3 +51,12 @@ input[type=range].slider::-moz-range-thumb { width: 14px; height: 14px; border: 
 @keyframes bgbreath { 0% { transform: scale(1.03) translate3d(0,0,0); } 100% { transform: scale(1.1) translate3d(-1.5%,1%,0); } }
 @keyframes kenburns { 0% { transform: scale(1.5) translate3d(0,0,0); } 100% { transform: scale(1.65) translate3d(-4%,3%,0); } }
 @media (prefers-reduced-motion: reduce) { .animate-float, .animate-spin-slow { animation: none !important; } }
+
+/* «Моя волна» rings & blob (transform/opacity only) */
+@keyframes waveRing { 0% { transform: scale(.35); opacity: .0; } 15% { opacity: .55; } 100% { transform: scale(1); opacity: 0; } }
+.wave-ring { animation: waveRing 4.4s cubic-bezier(.2,.6,.3,1) infinite; }
+.wave-ring-fast { animation: waveRing 2.2s cubic-bezier(.2,.6,.3,1) infinite; border-color: rgba(255,120,150,.55); }
+@keyframes waveBlob { 0%,100% { border-radius: 42% 58% 60% 40% / 45% 45% 55% 55%; transform: translate(-50%,-50%) rotate(0deg); }
+  50% { border-radius: 58% 42% 40% 60% / 55% 60% 40% 45%; transform: translate(-50%,-50%) rotate(180deg); } }
+.wave-blob { animation: waveBlob 9s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .wave-ring, .wave-ring-fast, .wave-blob { animation: none; } }
