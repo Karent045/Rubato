@@ -38,6 +38,9 @@ const schema = z.object({
   WORKER_CONCURRENCY: z.coerce.number().default(2),
   // Jamendo API (Creative Commons music catalog): free client id at https://devportal.jamendo.com
   JAMENDO_CLIENT_ID: z.string().default(''),
+  // Official SoundCloud API app (Artist Pro → soundcloud.com/you/apps). Enables search across SoundCloud.
+  SOUNDCLOUD_CLIENT_ID: z.string().default(''),
+  SOUNDCLOUD_CLIENT_SECRET: z.string().default(''),
   ADMIN_USERNAME: z.string().default('admin'),
   ADMIN_PASSWORD_HASH: z.string().default(''), // bcrypt hash; generate with: npm run admin:hash -- <password>
   ADMIN_JWT_SECRET: z.string().min(16).default('dev-only-admin-secret-change-me!!'),

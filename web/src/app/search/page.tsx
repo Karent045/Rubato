@@ -6,6 +6,7 @@ import { api, useApi } from '@/lib/api';
 import { Cover, Empty, RowsSkeleton, SectionHead, Shelf } from '@/components/ui';
 import { PlaylistCard } from '@/components/Cards';
 import { TrackPanel } from '@/components/Collection';
+import { SoundCloudResults } from '@/components/SoundCloudResults';
 import type { Mood, Playlist, Track } from '@/lib/types';
 
 interface Result { tracks: Track[]; artists: { name: string; tracks: number; cover_url: string | null }[]; playlists: Playlist[]; users: { id: number; name: string; username: string | null; avatar_url: string | null }[] }
@@ -18,7 +19,9 @@ export default function SearchPage() {
   const { data: moods } = useApi<Mood[]>('/api/moods');
   const { data: fresh } = useApi<{ items: Track[] }>('/api/library?sort=recent&limit=8');
   useEffect(() => { if (dq) setTimeout(() => hist.reload(), 600); }, [dq]); // eslint-disable-line react-hooks/exhaustive-deps
-  const nothing = data && !data.tracks.length && !data.artists.length && !data.playlists.length && !data.users.length;
+  const [scCount, setScCount] = useState(-1);
+  useEffect(() => setScCount(-1), [dq]);
+  const nothing = scCount <= 0 && data && !data.tracks.length && !data.artists.length && !data.playlists.length && !data.users.length;
   return (
     <div>
       <div className="sticky top-[calc(var(--content-top))] z-20 -mx-4 bg-ink/80 px-4 pb-3 pt-1 backdrop-blur-xl sm:-mx-6 sm:px-6 lg:static lg:mx-0 lg:bg-transparent lg:px-0 lg:backdrop-blur-none">
@@ -57,12 +60,12 @@ export default function SearchPage() {
           </section>
           {!!fresh?.items.length && <section><SectionHead title="Недавно добавленная музыка" href="/recent" /><TrackPanel tracks={fresh.items} ctx={{ type: 'library', title: 'Недавно добавленные' }} /></section>}
         </div>
-      ) : loading && !data ? <div className="mt-4"><RowsSkeleton /></div> : nothing ? (
-        <div className="mt-6"><Empty icon={<SearchIcon className="h-7 w-7" />} title="Ничего не найдено" text={`По запросу «${dq}» ничего нет. Проверьте написание или попробуйте короче.`} /></div>
-      ) : data && (
+      ) : loading && !data ? <div className="mt-4"><RowsSkeleton /></div> : (
         <div className="mt-4 space-y-8">
-          {data.tracks.length > 0 && <section><SectionHead title="Треки" /><TrackPanel tracks={data.tracks} ctx={{ type: 'search', title: `Поиск: ${dq}` }} /></section>}
-          {data.artists.length > 0 && (
+          {nothing && scCount === 0 && <div className="mt-2"><Empty icon={<SearchIcon className="h-7 w-7" />} title="Ничего не найдено" text={`По запросу «${dq}» ничего нет. Проверьте написание или попробуйте короче.`} /></div>}
+          {!!data?.tracks.length && <section><SectionHead title="В Rubato" /><TrackPanel tracks={data.tracks} ctx={{ type: 'search', title: `Поиск: ${dq}` }} /></section>}
+          <SoundCloudResults q={dq} onCount={setScCount} />
+          {data && data.artists.length > 0 && (
             <section><SectionHead title="Исполнители" />
               <Shelf>{data.artists.map((a) => (
                 <Link key={a.name} href={`/artist/${encodeURIComponent(a.name)}`} className="w-[120px] shrink-0 text-center sm:w-[140px]">
@@ -72,8 +75,8 @@ export default function SearchPage() {
               ))}</Shelf>
             </section>
           )}
-          {data.playlists.length > 0 && <section><SectionHead title="Плей-листы" /><Shelf>{data.playlists.map((p) => <PlaylistCard key={p.id} p={p} />)}</Shelf></section>}
-          {data.users.length > 0 && (
+          {data && data.playlists.length > 0 && <section><SectionHead title="Плей-листы" /><Shelf>{data.playlists.map((p) => <PlaylistCard key={p.id} p={p} />)}</Shelf></section>}
+          {data && data.users.length > 0 && (
             <section><SectionHead title="Слушатели" />
               <div className="grid gap-2 sm:grid-cols-2">{data.users.map((u) => (
                 <Link key={u.id} href={`/u/${u.id}`} className="glass flex items-center gap-3 rounded-2xl p-3 hover:bg-white/[0.07]">

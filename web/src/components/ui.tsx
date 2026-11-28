@@ -66,7 +66,7 @@ export function ErrorBox({ error, retry }: { error: { message: string; status?: 
   );
 }
 
-export function SectionHead({ title, href, action }: { title: string; href?: string; action?: ReactNode }) {
+export function SectionHead({ title, href, action }: { title: ReactNode; href?: string; action?: ReactNode }) {
   return (
     <div className="mb-3 flex items-end justify-between gap-3 px-1">
       <h2 className="h-section">{title}</h2>

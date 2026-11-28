@@ -16,6 +16,7 @@ Object.assign(process.env, {
   STORAGE_DIR: path.join(tmp, 'storage'), TMP_DIR: path.join(tmp, 'work'),
   DATABASE_URL: process.env.TEST_DATABASE_URL || 'postgres://rubato:rubato@localhost:5432/rubato_test',
   ADMIN_USERNAME: 'admin', RATE_LIMIT_PER_MIN: '100000', WEBAPP_URL: 'https://music.example.com',
+  SOUNDCLOUD_CLIENT_ID: 'test-sc-id', SOUNDCLOUD_CLIENT_SECRET: 'test-sc-secret',
 });
 
 let app: any, pool: any, worker: any, signInitData: any, bcrypt: any;
@@ -557,4 +558,49 @@ test('shared links are public by default, show up once in the catalog, and can b
   assert.equal(later!.visibility, 'private');
   assert.ok([403, 404].includes((await api(A)('GET', `/api/tracks/${later!.id}`)).status), 'others cannot see it');
   await api(B)('PATCH', '/api/me', { privacy: { links_public: true } });
+});
+
+test('soundcloud search (official API): token cached, blocked tracks hidden, picked track stored once and shared', async () => {
+  const sc = await import('../src/lib/soundcloud-api.js');
+  const { saveSoundCloudFromApi } = await import('../src/routes/upload.js');
+  const { q } = await import('../src/db/index.js');
+  sc._resetTokenForTests();
+  let tokenCalls = 0; const auths: string[] = [];
+  const tracks: any = {
+    '501': { id: 501, title: 'Ночной трек', duration: 180000, permalink_url: 'https://soundcloud.com/rapper/night', artwork_url: null, access: 'playable', user: { username: 'Rapper' } },
+    '502': { id: 502, title: 'Только превью', duration: 200000, permalink_url: 'https://soundcloud.com/label/preview', artwork_url: null, access: 'preview', user: { username: 'Label' } },
+    '503': { id: 503, title: 'Заблокирован', duration: 1, permalink_url: 'https://soundcloud.com/x/y', artwork_url: null, access: 'blocked', user: { username: 'X' } },
+  };
+  const fake = (async (url: any, init: any) => {
+    const u = String(url);
+    if (u.startsWith('https://secure.soundcloud.com/oauth/token')) {
+      tokenCalls++; auths.push(init.headers.authorization);
+      return new Response(JSON.stringify({ access_token: 'tok', refresh_token: 'ref', expires_in: 3600 }), { status: 200 });
+    }
+    assert.equal(init.headers.authorization, 'OAuth tok');
+    const m = u.match(/api\.soundcloud\.com\/tracks\/(\d+)/);
+    if (m) return new Response(JSON.stringify(tracks[m[1]]), { status: 200 });
+    if (u.startsWith('https://api.soundcloud.com/tracks?')) return new Response(JSON.stringify({ collection: Object.values(tracks) }), { status: 200 });
+    return new Response('', { status: 404 });
+  }) as typeof fetch;
+  const res = await sc.searchSoundCloud('rapper', 20, 0, fake);
+  await sc.searchSoundCloud('rapper again', 20, 0, fake);
+  assert.equal(tokenCalls, 1, 'token is cached');
+  assert.equal(auths[0], 'Basic ' + Buffer.from('test-sc-id:test-sc-secret').toString('base64'));
+  assert.deepEqual(res.map((r) => r.sc_id), ['501', '502']);
+  assert.equal(res[1].preview_only, true);
+  assert.match(res[0].widget_url, /url=https%3A%2F%2Fapi\.soundcloud\.com%2Ftracks%2F501/);
+
+  const [alice] = await q(`SELECT id FROM users WHERE tg_id = 111`);
+  const [bob] = await q(`SELECT id FROM users WHERE tg_id = 222`);
+  const a = await saveSoundCloudFromApi(alice.id, '501', false, fake);
+  const b = await saveSoundCloudFromApi(bob.id, '501', true, fake);
+  assert.equal(a.id, b.id, 'one shared entry per SoundCloud track');
+  assert.equal(a.visibility, 'public');
+  assert.equal(b.duration_ms, 180000);
+  assert.ok((await q('SELECT 1 FROM library_items WHERE user_id=$1 AND track_id=$2', [bob.id, b.id])).length);
+  assert.equal((await q('SELECT 1 FROM library_items WHERE user_id=$1 AND track_id=$2', [alice.id, a.id])).length, 0, 'playing does not add to library');
+  await assert.rejects(saveSoundCloudFromApi(alice.id, '503', false, fake));
+  await assert.rejects(saveSoundCloudFromApi(alice.id, '../etc', false, fake));
+  assert.equal((await api(A)('GET', '/api/soundcloud/search?q=')).status, 400);
 });

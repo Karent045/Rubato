@@ -18,6 +18,7 @@ import { fetchTikTokMeta, isTikTokUrl, TIKTOK_EXPLANATION } from '../lib/tiktok.
 import { fetchSoundCloudMeta, extractSoundCloudUrl } from '../lib/soundcloud.js';
 import { MOOD_IDS } from '../lib/moods.js';
 import { linkVisibility, type TrackRow } from '../lib/access.js';
+import { soundCloudSearchEnabled, searchSoundCloud, getSoundCloudTrack, toResult } from '../lib/soundcloud-api.js';
 import { logError } from '../lib/log.js';
 
 const MAX_IMAGE = 8 * 1024 * 1024;
@@ -165,6 +166,20 @@ export default async function uploadRoutes(app: FastifyInstance) {
     catch (e: any) { return { ok: false, meta: null, explanation: `Не удалось открыть трек: ${e.message}.` }; }
   });
   // SoundCloud: save to the library; it plays inside the app through the official SoundCloud widget
+  // Search all of SoundCloud (official API; enabled when the server has SoundCloud app credentials)
+  app.get('/api/soundcloud/search', { preHandler: requireUser, config: { rateLimit: { max: 40, timeWindow: '1 minute' } } }, async (req) => {
+    const p = z.object({ q: z.string().trim().min(1).max(100), offset: z.coerce.number().int().min(0).max(1000).default(0) }).parse(req.query);
+    if (!soundCloudSearchEnabled()) return { enabled: false, items: [] };
+    try { return { enabled: true, items: await searchSoundCloud(p.q, 20, p.offset) }; }
+    catch (e: any) { req.log.warn({ err: e.message }, 'soundcloud search failed'); throw badRequest(e.message); }
+  });
+  // Play / save a track picked from SoundCloud search
+  app.post('/api/soundcloud/pick', { preHandler: requireUser }, async (req) => {
+    const b = z.object({ sc_id: z.string().max(20), save: z.boolean().default(false) }).parse(req.body);
+    if (!soundCloudSearchEnabled()) throw badRequest('Поиск по SoundCloud не подключён');
+    return serializeTrack(await saveSoundCloudFromApi(uid(req), b.sc_id, b.save), uid(req));
+  });
+
   app.post('/api/soundcloud/save', { preHandler: requireUser }, async (req, reply) => {
     const b = z.object({ url: z.string().max(500) }).parse(req.body);
     const link = extractSoundCloudUrl(b.url);
@@ -219,4 +234,40 @@ export async function saveSoundCloudTrack(ownerId: number, link: string, fetchIm
       { provider: 'soundcloud', widget_url: meta.widgetUrl, is_playlist: meta.isPlaylist }, await linkVisibility(ownerId)]);
   await q('INSERT INTO library_items(user_id, track_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [ownerId, id]);
   return one<TrackRow>('SELECT * FROM tracks WHERE id=$1', [id]);
+}
+
+/**
+ * A track picked from SoundCloud search. Metadata is re-fetched from the official API (never trusted from the client).
+ * The same SoundCloud track is stored once: everyone who plays it shares the same entry (if it is public).
+ */
+export async function saveSoundCloudFromApi(userId: number, scId: string, addToLibrary: boolean, fetchImpl: typeof fetch = fetch) {
+  if (!/^\d{1,20}$/.test(scId)) throw badRequest('Неверный id трека SoundCloud');
+  const existing = await one<TrackRow>(`SELECT * FROM tracks WHERE external_provider='soundcloud' AND external_id=$1 AND status <> 'removed'
+    AND (visibility='public' OR owner_id=$2) ORDER BY (owner_id=$2) DESC, created_at LIMIT 1`, [scId, userId]);
+  let t = existing;
+  if (!t) {
+    let s;
+    try { s = await getSoundCloudTrack(scId, fetchImpl); } catch (e: any) { throw badRequest(e.message); }
+    if (s.access === 'blocked' || s.embeddable_by === 'none') throw badRequest('Автор запретил воспроизведение этого трека вне SoundCloud');
+    const r = toResult(s);
+    // someone may have saved the same track earlier by link
+    t = await one<TrackRow>(`SELECT * FROM tracks WHERE source='soundcloud_embed' AND embed->>'widget_url'=$1 AND status <> 'removed' AND (visibility='public' OR owner_id=$2) LIMIT 1`, [r.widget_url, userId]);
+    if (!t) {
+      const id = newId();
+      // external ids are unique: if another user keeps a private copy, store this one without it
+      const taken = await one(`SELECT 1 FROM tracks WHERE external_provider='soundcloud' AND external_id=$1 AND status <> 'removed'`, [scId]);
+      let coverKey: string | null = null;
+      if (r.artwork && /^https:\/\/([a-z0-9-]+\.)*sndcdn\.com\//.test(r.artwork)) {
+        try { const res = await fetchImpl(r.artwork, { signal: AbortSignal.timeout(8000) }); if (res.ok) coverKey = (await saveImage(`covers/${id}.webp`, Buffer.from(await res.arrayBuffer()))).key; } catch { /* optional */ }
+      }
+      await q(`INSERT INTO tracks(id, owner_id, title, artist, cover_key, kind, source, source_url, embed, visibility, allow_save, status, duration_ms, genre, external_provider, external_id)
+        VALUES ($1,$2,$3,$4,$5,'embed','soundcloud_embed',$6,$7,$8,true,'ready',$9,$10,'soundcloud',$11)`,
+        [id, userId, r.title.slice(0, 200), r.artist.slice(0, 200), coverKey, r.permalink_url,
+          { provider: 'soundcloud', widget_url: r.widget_url, is_playlist: false, preview_only: r.preview_only }, await linkVisibility(userId),
+          r.duration_ms, s.genre ? String(s.genre).slice(0, 40) : null, taken ? null : scId]);
+      t = await one<TrackRow>('SELECT * FROM tracks WHERE id=$1', [id]);
+    }
+  }
+  if (addToLibrary) await q('INSERT INTO library_items(user_id, track_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [userId, t!.id]);
+  return t!;
 }

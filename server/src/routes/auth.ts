@@ -1,3 +1,4 @@
+import { soundCloudSearchEnabled } from '../lib/soundcloud-api.js';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { config, isProd } from '../config.js';
@@ -31,6 +32,7 @@ export default async function authRoutes(app: FastifyInstance) {
       app_name: config.APP_NAME, bot_username: config.BOT_USERNAME, dev_auth: config.DEV_AUTH && !isProd,
       max_upload_mb: Math.min(config.MAX_UPLOAD_MB, Number(s.max_upload_mb ?? config.MAX_UPLOAD_MB)), main_app: config.BOT_MAIN_APP,
       uploads_enabled: s.uploads_enabled !== false, maintenance_message: s.maintenance_message || '',
+      soundcloud_search: soundCloudSearchEnabled(),
     };
   });
 
