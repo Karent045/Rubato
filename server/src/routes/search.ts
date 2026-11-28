@@ -62,7 +62,7 @@ export default async function searchRoutes(app: FastifyInstance) {
   app.get('/api/moods/:mood', { preHandler: requireUser }, async (req) => {
     const mood = z.enum(MOOD_IDS).parse((req.params as any).mood);
     const me = uid(req);
-    const rows = await q(`SELECT ${TRACK_COLS} FROM ${TRACK_FROM} WHERE t.mood = $2 AND t.kind='audio' AND t.status='ready' AND ${VISIBLE_SQL('t', '$1')}
+    const rows = await q(`SELECT ${TRACK_COLS} FROM ${TRACK_FROM} WHERE t.mood = $2 AND (t.kind='audio' OR t.source='soundcloud_embed') AND t.status='ready' AND ${VISIBLE_SQL('t', '$1')}
       AND (t.visibility='public' OR t.owner_id=$1 OR EXISTS (SELECT 1 FROM library_items li WHERE li.user_id=$1 AND li.track_id=t.id))
       ORDER BY (EXISTS (SELECT 1 FROM library_items li WHERE li.user_id=$1 AND li.track_id=t.id)) DESC, random() LIMIT 100`, [me, mood]);
     return { mood: MOODS.find((m) => m.id === mood), tracks: rows.map((r) => serializeTrack(r, me)) };

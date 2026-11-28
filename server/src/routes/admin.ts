@@ -19,6 +19,8 @@ import { fileTypeFromBuffer } from 'file-type';
 import sharp from 'sharp';
 import { jamendoSearch, JAMENDO_GENRES, type JamendoTrack } from '../lib/catalog.js';
 import { enqueue } from '../jobs/queue.js';
+import { curateSoundCloud } from '../lib/sc-curate.js';
+import { soundCloudSearchEnabled } from '../lib/soundcloud-api.js';
 import { transcodeBackground } from '../lib/ffmpeg.js';
 import { newId } from '../lib/ids.js';
 
@@ -204,6 +206,13 @@ export default async function adminRoutes(app: FastifyInstance) {
       }
       await audit(req, 'catalog_import', undefined, { count: n });
       return { queued: n };
+    });
+    // Refresh SoundCloud mood playlists / top now (normally runs every 12h)
+    r.post('/api/admin/soundcloud/curate', async (req) => {
+      if (!soundCloudSearchEnabled()) throw badRequest('Не заданы SOUNDCLOUD_CLIENT_ID / SOUNDCLOUD_CLIENT_SECRET');
+      curateSoundCloud((m) => req.log.info(m)).catch((e) => req.log.error(e));
+      await audit(req, 'soundcloud_curate');
+      return { started: true };
     });
     // One click: N popular tracks for each selected genre
     r.post('/api/admin/catalog/jamendo/auto', async (req) => {

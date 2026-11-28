@@ -24,7 +24,7 @@ interface PlayerState {
   extendWithRadio: () => Promise<boolean>; closeEmbed: () => void; seekHandler: ((ms: number) => void) | null;
 }
 
-const playable = (t: Track) => t.status === 'ready' && ((t.kind === 'audio' && !!t.stream_url) || (t.kind === 'embed' && t.embed?.provider === 'soundcloud' && !!t.embed.widget_url));
+export const isPlayable = (t: Track) => t.status === 'ready' && ((t.kind === 'audio' && !!t.stream_url) || (t.kind === 'embed' && t.embed?.provider === 'soundcloud' && !!t.embed.widget_url));
 
 /** Smart shuffle: random order, avoids the same artist twice in a row where possible, keeps current track first. */
 export function smartShuffle(list: Track[], keepFirst?: Track): Track[] {
@@ -54,9 +54,9 @@ export const usePlayer = create<PlayerState>((set, get) => ({
   playTracks: (tracks, start = 0, ctx = null, startAtMs = 0) => {
     const picked = tracks[start];
     if (picked && picked.kind === 'embed' && picked.embed?.provider !== 'soundcloud') { set({ embed: picked }); return; }
-    const list = tracks.filter(playable);
+    const list = tracks.filter(isPlayable);
     if (!list.length) return;
-    let first = picked && playable(picked) ? picked : list[0];
+    let first = picked && isPlayable(picked) ? picked : list[0];
     let queue = list; let original: Track[] | null = null;
     if (get().shuffle) { original = list; queue = smartShuffle(list, first); }
     const index = queue.indexOf(first);
@@ -115,7 +115,7 @@ export const usePlayer = create<PlayerState>((set, get) => ({
   setRadio: (r) => { set({ radio: r }); persist(get()); api('/api/me', { method: 'PATCH', body: { prefs: { radio: r } } }).catch(() => {}); },
 
   playNext: (t) => {
-    if (!playable(t)) return;
+    if (!isPlayable(t)) return;
     const s = get();
     if (s.index < 0) { get().playTracks([t], 0, { type: 'track' }); return; }
     const q = s.queue.filter((x, i) => i <= s.index || x.id !== t.id);
@@ -123,7 +123,7 @@ export const usePlayer = create<PlayerState>((set, get) => ({
     set({ queue: q, original: s.original ? [...s.original, t] : null });
   },
   addToQueue: (ts) => {
-    const add = ts.filter(playable);
+    const add = ts.filter(isPlayable);
     if (!add.length) return;
     const s = get();
     if (s.index < 0) { get().playTracks(add, 0, { type: 'track' }); return; }
@@ -163,7 +163,7 @@ export const usePlayer = create<PlayerState>((set, get) => ({
     try {
       const exclude = s.queue.slice(-100).map((t) => t.id).join(',');
       const more = await api<Track[]>(`/api/radio?seed=${cur.id}&exclude=${exclude}&limit=15`);
-      const add = more.filter(playable);
+      const add = more.filter(isPlayable);
       if (!add.length) return false;
       set((x) => ({ queue: [...x.queue, ...add], original: x.original ? [...x.original, ...add] : null, context: x.context ?? { type: 'radio', title: 'Радио' } }));
       return true;

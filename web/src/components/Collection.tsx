@@ -1,13 +1,13 @@
 'use client';
 import { Play, Shuffle } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { usePlayer, type PlayContext } from '@/store/player';
+import { isPlayable, usePlayer, type PlayContext } from '@/store/player';
 import { TrackList } from './TrackRow';
 import { fmtDuration, tracksWord } from '@/lib/format';
 import type { Track } from '@/lib/types';
 
 export function PlayBar({ tracks, ctx }: { tracks: Track[]; ctx: PlayContext }) {
-  const playable = tracks.filter((t) => t.status === 'ready' && t.kind === 'audio');
+  const playable = tracks.filter(isPlayable);
   const total = playable.reduce((a, t) => a + t.duration_ms, 0);
   return (
     <div className="mb-4 flex flex-wrap items-center gap-3">

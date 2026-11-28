@@ -295,6 +295,10 @@ function CatalogTab() {
           <div key={l} className="glass rounded-[22px] p-4"><div className="font-display text-2xl font-bold">{v}</div><div className="text-sm text-fog">{l}</div></div>
         ))}
       </div>
+      <section className="glass flex flex-wrap items-center justify-between gap-3 rounded-[24px] p-5">
+        <div><h2 className="h-section">Подборки SoundCloud</h2><p className="text-sm text-fog">Настроения и «Топ SoundCloud» обновляются сами каждые 12 часов. Можно обновить сейчас.</p></div>
+        <button className="btn-ghost" onClick={async () => { try { await adm('/api/admin/soundcloud/curate', { body: {} }); toast('Обновляю подборки — займёт пару минут'); } catch (e) { toastError(e); } }}>Обновить сейчас</button>
+      </section>
       {!data.configured ? (
         <div className="glass rounded-[24px] p-5 text-sm">
           <h2 className="h-section mb-2">Подключите Jamendo</h2>

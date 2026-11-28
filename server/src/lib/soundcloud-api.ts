@@ -70,10 +70,14 @@ async function get(path: string, params: Record<string, string>, fetchImpl: type
   return r.json();
 }
 
-export async function searchSoundCloud(q: string, limit = 20, offset = 0, fetchImpl: typeof fetch = fetch): Promise<ScResult[]> {
+export async function searchSoundCloudRaw(q: string, limit = 20, fetchImpl: typeof fetch = fetch, offset = 0): Promise<ScApiTrack[]> {
   const j: any = await get('/tracks', { q, limit: String(limit), offset: String(offset), linked_partitioning: 'true' }, fetchImpl);
   const list: ScApiTrack[] = Array.isArray(j) ? j : j.collection ?? [];
-  return list.filter((t) => t.access !== 'blocked' && t.embeddable_by !== 'none' && t.streamable !== false).map(toResult);
+  return list.filter((t) => t.access !== 'blocked' && t.embeddable_by !== 'none' && t.streamable !== false);
+}
+
+export async function searchSoundCloud(q: string, limit = 20, offset = 0, fetchImpl: typeof fetch = fetch): Promise<ScResult[]> {
+  return (await searchSoundCloudRaw(q, limit, fetchImpl, offset)).map(toResult);
 }
 
 export async function getSoundCloudTrack(id: string, fetchImpl: typeof fetch = fetch): Promise<ScApiTrack> {

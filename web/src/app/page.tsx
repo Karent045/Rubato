@@ -14,7 +14,7 @@ import type { Mood, Playlist, Track } from '@/lib/types';
 interface Home {
   user: { name: string; avatar_url: string | null };
   continue: { track: Track; position_ms: number; context: { type: any; id: string | null } } | null;
-  recent: Track[]; popular: Track[]; fresh: Track[]; recently_added: Track[]; recommendations: Track[]; playlists: Playlist[]; moods: Mood[]; catalog?: Track[];
+  recent: Track[]; popular: Track[]; fresh: Track[]; recently_added: Track[]; recommendations: Track[]; sc_top?: Track[]; playlists: Playlist[]; moods: Mood[]; catalog?: Track[];
 }
 
 export default function HomePage() {
@@ -65,6 +65,13 @@ export default function HomePage() {
         </section>
       )}
 
+      {!!data.sc_top?.length && (
+        <section>
+          <SectionHead title="Топ SoundCloud" action={<button onClick={() => usePlayer.getState().playTracks(data.sc_top!, 0, { type: 'home', title: 'Топ SoundCloud' })} className="chip"><Radio className="h-4 w-4" />Слушать</button>} />
+          <Shelf>{data.sc_top.map((t, i) => <TrackCard key={t.id} track={t} list={data.sc_top!} index={i} ctx={{ type: 'home', title: 'Топ SoundCloud' }} />)}</Shelf>
+        </section>
+      )}
+
       {data.playlists.length > 0 && <section><SectionHead title="Мои плей-листы" href="/playlists" /><Shelf>{data.playlists.map((p) => <PlaylistCard key={p.id} p={p} />)}</Shelf></section>}
 
       {data.recommendations.length > 0 && (
@@ -75,7 +82,7 @@ export default function HomePage() {
       )}
 
       <div className="grid gap-9 xl:grid-cols-2">
-        {data.popular.length > 0 && <section><SectionHead title="Популярные треки" /><div className="glass rounded-[28px] p-2 sm:p-3"><TrackList tracks={data.popular.slice(0, 6)} ctx={{ type: 'home', title: 'Популярное' }} showIndex /></div></section>}
+        {data.popular.length > 0 && <section><SectionHead title="Больше всего прослушиваний" action={<button onClick={() => usePlayer.getState().playTracks(data.popular, 0, { type: 'home', title: 'Популярное' })} className="chip"><Radio className="h-4 w-4" />Слушать</button>} /><div className="glass rounded-[28px] p-2 sm:p-3"><TrackList tracks={data.popular.slice(0, 8)} ctx={{ type: 'home', title: 'Популярное' }} showIndex /></div></section>}
         {data.recently_added.length > 0 && <section><SectionHead title="Недавно добавленные" href="/recent" /><div className="glass rounded-[28px] p-2 sm:p-3"><TrackList tracks={data.recently_added.slice(0, 6)} ctx={{ type: 'library', title: 'Недавно добавленные' }} /></div></section>}
       </div>
 

@@ -134,7 +134,7 @@ export default async function trackRoutes(app: FastifyInstance) {
         - CASE WHEN EXISTS (SELECT 1 FROM plays p WHERE p.user_id=$1 AND p.track_id=t.id AND p.started_at > now() - interval '2 hours') THEN 2 ELSE 0 END
         + ln(1 + t.play_count) * 0.3 + random() * 1.5 ) AS score
       FROM ${TRACK_FROM}
-      WHERE t.id <> $5 AND NOT (t.id = ANY($6::text[])) AND t.kind='audio' AND t.status='ready' AND ${VISIBLE_SQL('t', '$1')}
+      WHERE t.id <> $5 AND NOT (t.id = ANY($6::text[])) AND (t.kind='audio' OR t.source='soundcloud_embed') AND t.status='ready' AND ${VISIBLE_SQL('t', '$1')}
         AND (t.visibility = 'public' OR t.owner_id = $1 OR EXISTS (SELECT 1 FROM library_items l WHERE l.user_id=$1 AND l.track_id=t.id))
       ORDER BY score DESC LIMIT $7`, [me, s.artist, s.mood, s.genre ?? '', s.id, ex, limit]);
     return rows.map((r) => serializeTrack(r, me));

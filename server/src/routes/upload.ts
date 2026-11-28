@@ -18,7 +18,7 @@ import { fetchTikTokMeta, isTikTokUrl, TIKTOK_EXPLANATION } from '../lib/tiktok.
 import { fetchSoundCloudMeta, extractSoundCloudUrl } from '../lib/soundcloud.js';
 import { MOOD_IDS } from '../lib/moods.js';
 import { linkVisibility, type TrackRow } from '../lib/access.js';
-import { soundCloudSearchEnabled, searchSoundCloud, getSoundCloudTrack, toResult } from '../lib/soundcloud-api.js';
+import { soundCloudSearchEnabled, searchSoundCloud, getSoundCloudTrack, toResult, type ScApiTrack } from '../lib/soundcloud-api.js';
 import { logError } from '../lib/log.js';
 
 const MAX_IMAGE = 8 * 1024 * 1024;
@@ -240,14 +240,14 @@ export async function saveSoundCloudTrack(ownerId: number, link: string, fetchIm
  * A track picked from SoundCloud search. Metadata is re-fetched from the official API (never trusted from the client).
  * The same SoundCloud track is stored once: everyone who plays it shares the same entry (if it is public).
  */
-export async function saveSoundCloudFromApi(userId: number, scId: string, addToLibrary: boolean, fetchImpl: typeof fetch = fetch) {
+export async function saveSoundCloudFromApi(userId: number, scId: string, addToLibrary: boolean, fetchImpl: typeof fetch = fetch, prefetched?: ScApiTrack) {
   if (!/^\d{1,20}$/.test(scId)) throw badRequest('Неверный id трека SoundCloud');
   const existing = await one<TrackRow>(`SELECT * FROM tracks WHERE external_provider='soundcloud' AND external_id=$1 AND status <> 'removed'
     AND (visibility='public' OR owner_id=$2) ORDER BY (owner_id=$2) DESC, created_at LIMIT 1`, [scId, userId]);
   let t = existing;
   if (!t) {
     let s;
-    try { s = await getSoundCloudTrack(scId, fetchImpl); } catch (e: any) { throw badRequest(e.message); }
+    try { s = prefetched && String(prefetched.id) === scId ? prefetched : await getSoundCloudTrack(scId, fetchImpl); } catch (e: any) { throw badRequest(e.message); }
     if (s.access === 'blocked' || s.embeddable_by === 'none') throw badRequest('Автор запретил воспроизведение этого трека вне SoundCloud');
     const r = toResult(s);
     // someone may have saved the same track earlier by link

@@ -100,13 +100,22 @@ export default async function meRoutes(app: FastifyInstance) {
     const catalog = await q(`SELECT * FROM (SELECT DISTINCT ON (coalesce(t.source_url, t.id::text)) ${TRACK_COLS} FROM ${TRACK_FROM}
       WHERE t.source IN ('catalog','soundcloud_embed','tiktok_embed') AND t.status='ready' AND t.visibility='public' AND NOT u.is_banned
       ORDER BY coalesce(t.source_url, t.id::text), t.created_at) x ORDER BY x.play_count DESC, random() LIMIT 14`, [me]);
+    // most played on SoundCloud (refreshed every 12h by the curation job)
+    const scTop = await q(`SELECT ${TRACK_COLS} FROM ${TRACK_FROM} WHERE t.source='soundcloud_embed' AND t.status='ready' AND t.visibility='public'
+      AND t.embed->'curated' ? 'hits' AND NOT u.is_banned ORDER BY (t.embed->>'sc_plays')::bigint DESC NULLS LAST LIMIT 20`, [me]);
+    // real listens in Rubato first, then the most played on SoundCloud
+    const played = popular.filter((t: any) => Number(t.recent_plays) > 0 || t.play_count > 0);
+    const popIds = new Set(played.map((t: any) => t.id));
+    const popularFilled = [...played, ...scTop.filter((t: any) => !popIds.has(t.id))].slice(0, 12);
+    if (!popularFilled.length) popularFilled.push(...popular);
     const c = cont as any;
     const showContinue = c && c.kind === 'audio' && c.resume_ms > 10_000 && c.resume_ms < c.duration_ms - 10_000;
     return {
       user: { name: req.user!.first_name || displayName(req.user!), avatar_url: avatarUrl(req.user!) },
       continue: showContinue ? { track: serializeTrack(c, me), position_ms: c.resume_ms, context: { type: c.context_type, id: c.context_id } } : null,
       recent: recent.map((t) => serializeTrack(t, me)),
-      popular: popular.map((t) => serializeTrack(t, me)),
+      popular: popularFilled.map((t) => serializeTrack(t, me)),
+      sc_top: scTop.map((t) => serializeTrack(t, me)),
       fresh: fresh.map((t) => serializeTrack(t, me)),
       recently_added: myNew.map((t) => serializeTrack(t, me)),
       recommendations: recommendations.map((t) => serializeTrack(t, me)),
@@ -130,7 +139,7 @@ export async function recommend(me: number, limit: number) {
       + (SELECT count(*) FROM taste WHERE taste.mood IS NOT NULL AND taste.mood = t.mood) * 2
       + ln(1 + t.play_count) + random() ) AS score
     FROM ${TRACK_FROM}
-    WHERE t.visibility = 'public' AND t.status = 'ready' AND t.kind = 'audio' AND t.owner_id <> $1 AND NOT u.is_banned
+    WHERE t.visibility = 'public' AND t.status = 'ready' AND (t.kind = 'audio' OR t.source = 'soundcloud_embed') AND t.owner_id <> $1 AND NOT u.is_banned
       AND NOT EXISTS (SELECT 1 FROM library_items li WHERE li.user_id = $1 AND li.track_id = t.id)
     ORDER BY score DESC LIMIT $2`, [me, limit]);
 }
