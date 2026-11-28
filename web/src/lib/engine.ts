@@ -263,6 +263,7 @@ class Engine {
     const p = this.play;
     if (!p || p.id !== null || p.pending) return;
     const s = usePlayer.getState();
+    if (s.context?.type === 'game') return;      // «Угадай мелодию» snippets aren't listens
     p.pending = api<{ play_id: number }>('/api/plays', { body: { track_id: p.trackId, context_type: s.context?.type ?? null, context_id: s.context?.id ?? null } })
       .then((r) => { p.id = r.play_id; return r.play_id; }).catch(() => null);
     api('/api/me/now-playing', { body: { track_id: p.trackId } }).catch(() => {});

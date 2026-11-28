@@ -699,3 +699,112 @@ test('«Моя волна»: personal batch, dislike removes the track for good,
   const w2 = await api(A)('GET', `/api/wave?limit=10&exclude=${ex}`);
   assert.ok(!w2.body.items.some((t: any) => ex.split(',').includes(t.id)), 'exclude works (endless stream without repeats)');
 });
+
+test('«Угадай мелодию»: anonymous rounds, server-side scoring, leaderboard, challenge with the same tracks', async () => {
+  const { q } = await import('../src/db/index.js');
+  const [alice] = await q(`SELECT id FROM users WHERE tg_id = 111`);
+  for (let i = 0; i < 14; i++) {
+    await q(`INSERT INTO tracks(id, owner_id, title, artist, duration_ms, kind, source, embed, visibility, status, play_count)
+      VALUES ($1,$2,$3,$4,200000,'embed','soundcloud_embed',$5,'public','ready',$6) ON CONFLICT DO NOTHING`,
+      [`gm${i}xxxxxxx`.slice(0, 10), alice.id, `Game Song ${i}`, `Game Artist ${i}`,
+        JSON.stringify({ provider: 'soundcloud', widget_url: `https://w.soundcloud.com/player/?url=https%3A//api.soundcloud.com/tracks/${900 + i}` }), 1000 + i]);
+  }
+  const g = await api(B)('POST', '/api/game/start', { mode: 'hits' });
+  assert.equal(g.status, 200, JSON.stringify(g.body));
+  assert.equal(g.body.rounds.length, 10);
+  const r0 = g.body.rounds[0];
+  assert.equal(r0.options.length, 4);
+  assert.equal(r0.track.title, 'Угадай мелодию', 'the playing track is anonymous');
+  assert.match(r0.track.id, /^game-/);
+  assert.equal(r0.track.cover_url, null);
+  assert.ok(!('correct' in r0) && r0.options.every((o: any) => !('id' in o)), 'no hint which option is right');
+  const artists = new Set(g.body.rounds.map((r: any) => r.track.embed.widget_url));
+  assert.equal(artists.size, 10, 'ten different tracks');
+  // answer: right one fast, then wrong, then ... — using the stored truth
+  const [row] = await q(`SELECT rounds FROM game_sessions WHERE id=$1`, [g.body.id]);
+  const a0 = await api(B)('POST', `/api/game/${g.body.id}/answer`, { round: 0, choice: row.rounds[0].correct, ms: 1500 });
+  assert.equal(a0.body.correct, true);
+  assert.ok(a0.body.points > 150 && a0.body.points <= 200, `fast answer bonus: ${a0.body.points}`);
+  assert.equal(a0.body.track.id, row.rounds[0].track_id, 'the real track is revealed after answering');
+  assert.equal((await api(B)('POST', `/api/game/${g.body.id}/answer`, { round: 0, choice: 0, ms: 1000 })).status, 400, 'no second try');
+  const a1 = await api(B)('POST', `/api/game/${g.body.id}/answer`, { round: 1, choice: (row.rounds[1].correct + 1) % 4, ms: 3000 });
+  assert.equal(a1.body.correct, false); assert.equal(a1.body.points, 0); assert.equal(a1.body.combo, 0);
+  let last: any;
+  for (let i = 2; i < 10; i++) last = (await api(B)('POST', `/api/game/${g.body.id}/answer`, { round: i, choice: row.rounds[i].correct, ms: 5000 })).body;
+  assert.equal(last.done, true);
+  assert.equal(last.summary.correct, 9);
+  assert.equal(last.summary.best_combo, 8);
+  assert.ok(last.summary.score > 9 * 100, 'combo multiplier applied');
+  assert.equal(last.summary.rank_week, 1);
+  assert.match(last.summary.share.telegram, /game_/);
+  const lb = (await api(A)('GET', '/api/game/leaderboard')).body;
+  assert.equal(lb.top[0].score, last.summary.score);
+  assert.equal(lb.me, null, 'Alice has not played yet');
+  // challenge: Alice gets the same tracks and snippets
+  const prev = (await api(A)('GET', `/api/game/challenge/${g.body.id}`)).body;
+  assert.equal(prev.score, last.summary.score); assert.equal(prev.own, false);
+  const c = (await api(A)('POST', '/api/game/start', { challenge: g.body.id })).body;
+  assert.equal(c.challenge.score, last.summary.score);
+  const [crow] = await q(`SELECT rounds, mode FROM game_sessions WHERE id=$1`, [c.id]);
+  assert.equal(crow.mode, 'challenge');
+  assert.deepEqual(crow.rounds.map((r: any) => [r.track_id, r.start_ms]), row.rounds.map((r: any) => [r.track_id, r.start_ms]));
+  // "my music" mode with an empty library → a clear error
+  const m = await api(A)('POST', '/api/game/start', { mode: 'mine' });
+  assert.ok(m.status === 200 || m.body.error === 'game_pool_small');
+});
+
+test('achievements + streak: computed from activity, new badges announced once, visible on a profile', async () => {
+  const { q } = await import('../src/db/index.js');
+  const [bob] = await q(`SELECT id FROM users WHERE tg_id = 222`);
+  const [t] = await q(`SELECT id FROM tracks WHERE status='ready' LIMIT 1`);
+  await q(`INSERT INTO plays(user_id, track_id, listened_ms, started_at) VALUES ($1,$2,60000,now()), ($1,$2,60000,now() - interval '1 day'), ($1,$2,60000,now() - interval '2 days')`, [bob.id, t.id]);
+  const a = (await api(B)('GET', '/api/me/achievements')).body;
+  assert.ok(a.streak.current >= 3, `streak ${a.streak.current}`);
+  assert.equal(a.streak.today, true);
+  assert.equal(a.streak.week.length, 7);
+  const byCode = Object.fromEntries(a.items.map((i: any) => [i.code, i]));
+  for (const code of ['first_play', 'streak_3', 'gamer']) { assert.equal(byCode[code].unlocked, true, code); assert.equal(byCode[code].new, true); }
+  assert.equal(byCode.streak_7.unlocked, false); assert.equal(byCode.streak_7.goal, 7);
+  await api(B)('POST', '/api/me/achievements/seen');
+  const a2 = (await api(B)('GET', '/api/me/achievements')).body;
+  assert.ok(a2.items.every((i: any) => !i.new), 'announced once');
+  const pub = (await api(A)('GET', `/api/users/${bob.id}/achievements`)).body;
+  assert.ok(pub.items.length >= 3 && pub.items.every((i: any) => i.unlocked));
+});
+
+test('listening together extras: chat, emoji reactions, a guest suggests a track to the host', async () => {
+  const { q } = await import('../src/db/index.js');
+  const room = (await api(A)('POST', '/api/rooms')).body;
+  assert.equal((await api(B)('POST', `/api/rooms/${room.id}/chat`, { text: 'hi' })).status, 403, 'only members');
+  await api(B)('POST', `/api/rooms/${room.id}/join`);
+  const msg = await api(B)('POST', `/api/rooms/${room.id}/chat`, { text: '  привет   всем ' });
+  assert.equal(msg.status, 200); assert.equal(msg.body.text, 'привет всем'); assert.equal(msg.body.name, 'Bob');
+  assert.equal((await api(B)('POST', `/api/rooms/${room.id}/react`, { emoji: '🔥' })).status, 200);
+  assert.equal((await api(B)('POST', `/api/rooms/${room.id}/react`, { emoji: '💩' })).status, 400);
+  const [sc] = await q(`SELECT id FROM tracks WHERE source='soundcloud_embed' AND status='ready' AND visibility='public' LIMIT 1`);
+  assert.equal((await api(B)('POST', `/api/rooms/${room.id}/suggest`, { track_id: sc.id })).status, 200);
+  assert.equal((await api(B)('DELETE', `/api/rooms/${room.id}/suggest/1`)).status, 403, 'only the host dismisses');
+  await api(A)('POST', `/api/rooms/${room.id}/leave`);
+});
+
+test('story picture: the image is normalised to 1080×1920 JPEG and served by an absolute signed link', async () => {
+  const png = fs.readFileSync(files.cover).toString('base64');
+  const r = await api(A)('POST', '/api/share/image', { data: `data:image/png;base64,${png}` });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.match(r.body.url, /^https:\/\/music\.example\.com\/api\/media\/c\/shares%2F/);
+  const img = await app.inject({ method: 'GET', url: r.body.url.replace('https://music.example.com', '') });
+  assert.equal(img.statusCode, 200); assert.equal(img.headers['content-type'], 'image/jpeg');
+  const sharp = (await import('sharp')).default;
+  const meta = await sharp(img.rawPayload).metadata();
+  assert.equal(meta.width, 1080); assert.equal(meta.height, 1920);
+  assert.equal((await api(A)('POST', '/api/share/image', { data: 'data:text/html;base64,PGgxPg==' })).status, 400);
+});
+
+test('«Слушать в Rubato» opens the Mini App directly once a Main Mini App is detected', async () => {
+  const { shareLinks, setMainAppDetected } = await import('../src/config.js');
+  assert.equal(shareLinks('track', 'abc').telegram, 'https://t.me/rubato_test_bot?start=track_abc', 'fallback: bot chat');
+  setMainAppDetected(true);
+  assert.equal(shareLinks('track', 'abc').telegram, 'https://t.me/rubato_test_bot?startapp=track_abc');
+  assert.equal(shareLinks('game', 'g1').web, 'https://music.example.com/game?challenge=g1');
+  setMainAppDetected(false);
+});

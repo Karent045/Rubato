@@ -60,7 +60,7 @@ export default function TrackPage({ params }: { params: Promise<{ id: string }> 
                 <button onClick={play} className="btn-primary h-12 px-7 text-base">{t.kind === 'embed' && t.embed?.provider !== 'soundcloud' ? <><Bookmark className="h-5 w-5" />Открыть плеер TikTok</> : isCurrent && playing ? <><Pause className="h-5 w-5 fill-white" />Пауза</> : <><Play className="h-5 w-5 fill-white" />Слушать</>}</button>
                 {(t.kind === 'audio' || t.embed?.provider === 'soundcloud') && <button onClick={() => toggleFavorite(t, (v) => set({ ...t, is_favorite: v }))} className={clsx('btn-icon glass h-12 w-12', t.is_favorite && 'text-ember')} aria-label="Любимое"><Heart className={clsx('h-5 w-5', t.is_favorite && 'fill-ember')} /></button>}
                 {!t.is_owner && t.can_save && !t.in_library && <button onClick={() => saveToLibrary(t, (v) => set({ ...t, in_library: v }))} className="btn-ghost h-12"><Library className="h-5 w-5" />В мою библиотеку</button>}
-                {t.share && <button onClick={() => open({ type: 'share', kind: 'track', title: t.title, subtitle: t.artist, links: t.share! })} className="btn-icon glass h-12 w-12" aria-label="Поделиться"><Share2 className="h-5 w-5" /></button>}
+                {t.share && <button onClick={() => open({ type: 'share', kind: 'track', title: t.title, subtitle: t.artist, links: t.share!, cover: t.cover_url })} className="btn-icon glass h-12 w-12" aria-label="Поделиться"><Share2 className="h-5 w-5" /></button>}
                 <button onClick={() => open({ type: 'track-menu', track: t, onRemoved: reload })} className="btn-icon glass h-12 w-12" aria-label="Ещё"><MoreHorizontal className="h-5 w-5" /></button>
               </div>
             )}

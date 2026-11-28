@@ -14,7 +14,9 @@ import { useUI } from '@/store/ui';
 
 /** Phone: floating mini player above the bottom nav. Desktop: full-width player bar. Tap opens the full player. */
 export function MiniPlayer() {
-  const t = usePlayer((s) => s.queue[s.index]);
+  const t0 = usePlayer((s) => s.queue[s.index]);
+  const inGame = usePlayer((s) => s.context?.type === 'game');
+  const t = inGame ? undefined : t0;        // «Угадай мелодию»: the player stays hidden — no spoilers
   const playing = usePlayer((s) => s.playing);
   const { toggle, next, setFull, setPanel } = usePlayer.getState();
   const open = useUI((s) => s.open);

@@ -18,8 +18,9 @@ export default async function mediaRoutes(app: FastifyInstance) {
       const t = await one<{ audio_key: string; mime: string; status: string }>('SELECT audio_key, mime, status FROM tracks WHERE id=$1', [key]);
       if (!t || t.status !== 'ready' || !t.audio_key) throw notFound('Композиция недоступна');
       storageKey = t.audio_key; mime = t.mime || 'audio/mpeg';
-    } else if (!/^(covers|playlists|collages|avatars|backgrounds)\//.test(key)) throw forbidden();
+    } else if (!/^(covers|playlists|collages|avatars|backgrounds|shares)\//.test(key)) throw forbidden();
     else if (key.endsWith('.mp4')) mime = 'video/mp4';
+    else if (key.endsWith('.jpg')) mime = 'image/jpeg';
 
     if (storage.presign && kind === 'a' && config.S3_DIRECT_AUDIO) {
       return reply.redirect(await storage.presign(storageKey, 3600), 302);

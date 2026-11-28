@@ -1,4 +1,5 @@
 'use client';
+import { sharePicture, storySupported } from '@/lib/story';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -7,7 +8,6 @@ import { Play, Share2, X } from 'lucide-react';
 import { useApi } from '@/lib/api';
 import { usePlayer } from '@/store/player';
 import { Cover, PageLoader } from '@/components/ui';
-import { toast } from '@/store/ui';
 import { haptic } from '@/lib/telegram';
 import type { Mood, Track } from '@/lib/types';
 
@@ -153,7 +153,8 @@ export default function WrappedPage() {
         {slides > 1 && i === slides - 1 && (
           <div className="absolute inset-x-6 bottom-[calc(var(--safe-bottom)+24px)] z-20 flex gap-3">
             <button onClick={playTop} className="btn-ghost h-12 flex-1"><Play className="h-4 w-4 fill-current" />Мой топ</button>
-            <button onClick={() => shareCard({ period, minutes, artist: data.top_artists[0]?.name, tracks: data.top_tracks.slice(0, 5), persona: p })} className="btn-primary h-12 flex-1"><Share2 className="h-4 w-4" />Поделиться</button>
+            {storySupported() && <button onClick={() => shareCard({ period, minutes, artist: data.top_artists[0]?.name, tracks: data.top_tracks.slice(0, 5), persona: p }, 'story')} className="btn-primary h-12 flex-1">📸 В историю</button>}
+            <button onClick={() => shareCard({ period, minutes, artist: data.top_artists[0]?.name, tracks: data.top_tracks.slice(0, 5), persona: p })} className={storySupported() ? 'btn-ghost h-12 flex-1' : 'btn-primary h-12 flex-1'}><Share2 className="h-4 w-4" />Поделиться</button>
           </div>
         )}
       </div>
@@ -162,7 +163,7 @@ export default function WrappedPage() {
 }
 
 /** Story-sized summary image (1080×1920) drawn on a canvas; shared via the system sheet or downloaded. */
-async function shareCard(d: { period: string; minutes: number; artist?: string; tracks: Track[]; persona: { title: string; emoji: string } }) {
+async function shareCard(d: { period: string; minutes: number; artist?: string; tracks: Track[]; persona: { title: string; emoji: string } }, mode: 'story' | 'file' = 'file') {
   const W = 1080, H = 1920; const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d')!;
   const bg = g.createRadialGradient(250, 250, 50, 540, 900, 1400); bg.addColorStop(0, '#7a0d22'); bg.addColorStop(0.45, '#2a0711'); bg.addColorStop(1, '#0a0507');
   g.fillStyle = bg; g.fillRect(0, 0, W, H);
@@ -185,12 +186,5 @@ async function shareCard(d: { period: string; minutes: number; artist?: string; 
   });
   g.fillStyle = '#fff'; g.font = `800 48px ${disp}`; g.fillText(`${d.persona.emoji} ${d.persona.title}`, 90, 1820);
   g.fillStyle = '#ffb3c3'; g.font = `700 34px ${body}`; g.textAlign = 'right'; g.fillText('@RubatoSy_bot', W - 90, 1820);
-  const blob: Blob | null = await new Promise((r) => c.toBlob(r, 'image/png'));
-  if (!blob) return;
-  const file = new File([blob], 'rubato-itogi.png', { type: 'image/png' });
-  try {
-    if ((navigator as any).canShare?.({ files: [file] })) { await (navigator as any).share({ files: [file], title: 'Мои итоги в Rubato' }); return; }
-  } catch { /* user cancelled */ return; }
-  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'rubato-itogi.png'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-  toast('Картинка сохранена — отправьте её в сторис или друзьям');
+  await sharePicture(c, { mode, filename: 'rubato-itogi.png', title: 'Мои итоги в Rubato', text: `Мой ${d.period} в музыке — ${d.minutes} минут 🎧 @RubatoSy_bot` });
 }

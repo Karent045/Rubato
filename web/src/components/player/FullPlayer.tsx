@@ -23,7 +23,7 @@ import { fmtTime } from '@/lib/format';
 export function FullPlayer() {
   const full = usePlayer((s) => s.full);
   const setFull = usePlayer((s) => s.setFull);
-  const t = usePlayer((s) => s.queue[s.index]);
+  const t = usePlayer((s) => (s.context?.type === 'game' ? undefined : s.queue[s.index]));
   useEffect(() => backButton(full, () => setFull(false)), [full, setFull]);
   return <AnimatePresence>{full && t && <FullPlayerInner key="fp" />}</AnimatePresence>;
 }
@@ -45,7 +45,7 @@ function FullPlayerInner() {
   useEffect(() => { if (!sleepAt) return; const i = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(i); }, [sleepAt]);
   const mobilePanel = panel; // on phones the panel replaces artwork
 
-  const share = () => t.share ? open({ type: 'share', kind: 'track', title: t.title, subtitle: t.artist, links: t.share }) : open({ type: 'edit-track', track: t });
+  const share = () => t.share ? open({ type: 'share', kind: 'track', title: t.title, subtitle: t.artist, links: t.share, cover: t.cover_url }) : open({ type: 'edit-track', track: t });
 
   return (
     <motion.div className="fixed inset-0 z-[60] overflow-hidden bg-ink" initial={{ y: '100%' }} animate={{ y: 0 }} exit={{ y: '100%' }}

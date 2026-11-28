@@ -4,7 +4,7 @@ import type { Track } from '@/lib/types';
 import { api } from '@/lib/api';
 
 export type Repeat = 'off' | 'all' | 'one';
-export interface PlayContext { type: 'playlist' | 'library' | 'favorites' | 'history' | 'search' | 'mood' | 'artist' | 'radio' | 'track' | 'home' | 'profile' | 'room' | 'wave'; id?: string; title?: string }
+export interface PlayContext { type: 'playlist' | 'library' | 'favorites' | 'history' | 'search' | 'mood' | 'artist' | 'radio' | 'track' | 'home' | 'profile' | 'room' | 'wave' | 'game'; id?: string; title?: string }
 
 interface PlayerState {
   queue: Track[]; index: number; original: Track[] | null;

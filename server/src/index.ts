@@ -8,7 +8,7 @@ import { pool } from './db/index.js';
 import { startWorker } from './jobs/worker.js';
 import { scheduleSoundCloudCuration } from './lib/sc-curate.js';
 import { reencodeLegacyBackgrounds } from './lib/backgrounds.js';
-import { createBot, setupBotProfile } from './bot/index.js';
+import { createBot, setupBotProfile, watchMainApp } from './bot/index.js';
 
 // Telegram allows only [A-Za-z0-9_-] in the webhook secret; hashing makes any configured value valid
 const webhookSecret = config.BOT_WEBHOOK_SECRET ? crypto.createHash('sha256').update(config.BOT_WEBHOOK_SECRET).digest('hex') : undefined;
@@ -36,6 +36,7 @@ async function main() {
 
   if (bot) {
     await bot.init();
+    if (config.NODE_ENV !== 'test') watchMainApp(bot);
     await setupBotProfile(bot).catch((e) => app.log.error(e, 'setMyCommands failed'));
     if (config.BOT_MODE === 'polling') {
       bot.start({ drop_pending_updates: false, onStart: (i) => app.log.info(`bot @${i.username} started (polling)`) });

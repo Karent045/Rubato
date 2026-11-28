@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import { clsx } from 'clsx';
 import {
   Check, Copy, Disc3, Flag, Globe, Heart, Image as ImageIcon, Library, Link as LinkIcon, ListEnd, ListPlus, Lock, Minus, Pencil,
-  Plus, Quote, Send, Share2, Trash2, User, EyeOff, Moon, X,
+  Plus, Quote, Send, Share2, Trash2, User, EyeOff, Moon, X, Loader2,
 } from 'lucide-react';
 import { Sheet, MenuItem } from './Sheet';
 import { Cover, Spinner, Toggle } from './ui';
@@ -14,6 +14,7 @@ import { usePlayer } from '@/store/player';
 import { api, invalidate, useApi } from '@/lib/api';
 import { toggleFavorite, saveToLibrary, removeFromLibrary, deleteTrack } from '@/lib/actions';
 import { shareToTelegram, inTelegram, haptic } from '@/lib/telegram';
+import { sharePicture, storySupported, trackStory } from '@/lib/story';
 import { isIOS } from '@/lib/engine';
 import { VIS_LABEL, tracksWord, fmtBytes, fmtTime } from '@/lib/format';
 import type { Mood, Playlist, Track, Visibility } from '@/lib/types';
@@ -70,7 +71,7 @@ function TrackMenu({ track: t, playlistId, entryId, onRemoved }: { track: Track;
         try { await api(`/api/playlists/${playlistId}/tracks/${entryId}`, { method: 'DELETE' }); invalidate(`/api/playlists`); toast('Убрано из плей-листа'); onRemoved?.(); } catch (e) { toastError(e); }
         close();
       }} />}
-      {t.share && <MenuItem icon={<Share2 className="h-5 w-5" />} label="Поделиться" onClick={() => open({ type: 'share', kind: 'track', title: t.title, subtitle: t.artist, links: t.share! })} />}
+      {t.share && <MenuItem icon={<Share2 className="h-5 w-5" />} label="Поделиться" onClick={() => open({ type: 'share', kind: 'track', title: t.title, subtitle: t.artist, links: t.share!, cover: t.cover_url })} />}
       <MenuItem icon={<Disc3 className="h-5 w-5" />} label="Страница композиции" onClick={() => go(`/track/${t.id}`)} />
       <MenuItem icon={<User className="h-5 w-5" />} label={`Исполнитель: ${t.artist}`} onClick={() => go(`/artist/${encodeURIComponent(t.artist)}`)} />
       {t.is_owner && <>
@@ -117,8 +118,14 @@ function AddToPlaylist({ tracks }: { tracks: Track[] }) {
   );
 }
 
-function Share({ title, subtitle, links, kind }: { title: string; subtitle?: string; links: { telegram: string; web: string }; kind: string }) {
+function Share({ title, subtitle, links, kind, cover }: { title: string; subtitle?: string; links: { telegram: string; web: string }; kind: string; cover?: string | null }) {
   const [copied, setCopied] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const story = async (mode: 'story' | 'file') => {
+    setBusy(true);
+    try { const c = await trackStory({ title, artist: subtitle ?? '', cover_url: cover ?? null }); await sharePicture(c, { mode, filename: 'rubato-track.png', title, text: `🎧 ${title}${subtitle ? ` — ${subtitle}` : ''}`, link: { url: links.telegram, name: 'Слушать в Rubato' } }); }
+    finally { setBusy(false); }
+  };
   const copy = async (s: string, k: string) => {
     try { await navigator.clipboard.writeText(s); } catch {
       const ta = document.createElement('textarea'); ta.value = s; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove();
@@ -130,6 +137,11 @@ function Share({ title, subtitle, links, kind }: { title: string; subtitle?: str
     <div className="space-y-3 pb-2">
       <div className="rounded-2xl bg-white/[0.04] p-4"><div className="font-semibold">{title}</div>{subtitle && <div className="text-sm text-fog">{subtitle}</div>}</div>
       <button onClick={() => shareToTelegram(links.telegram, text)} className="btn-primary w-full h-12"><Send className="h-5 w-5" />Отправить в Telegram</button>
+      {kind === 'track' && (
+        <button disabled={busy} onClick={() => story(storySupported() ? 'story' : 'file')} className="btn-ghost w-full h-12">
+          {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <span className="text-lg leading-none">📸</span>}{storySupported() ? 'В историю Telegram' : 'Картинка для сторис'}
+        </button>
+      )}
       {!inTelegram() && typeof navigator !== 'undefined' && 'share' in navigator && (
         <button onClick={() => navigator.share({ title, text, url: links.web }).catch(() => {})} className="btn-ghost w-full"><Share2 className="h-5 w-5" />Поделиться…</button>
       )}

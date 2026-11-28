@@ -5,6 +5,9 @@ import { api, getToken, ApiError } from '@/lib/api';
 import { usePlayer } from '@/store/player';
 import { toast } from '@/store/ui';
 import type { Track } from '@/lib/types';
+import { useRoomFx, type Suggestion } from './RoomFx';
+import { useAuth } from '@/store/auth';
+import { haptic } from '@/lib/telegram';
 
 export interface RoomState {
   id: string; host_id: number; is_host: boolean; is_playing: boolean; position_ms: number; server_time: number;
@@ -23,6 +26,7 @@ export const useRoom = create<{ room: RoomState | null; set: (r: RoomState | nul
 export function RoomSync() {
   const room = useRoom((s) => s.room);
   const roomId = room?.id; const isHost = room?.is_host;
+  useEffect(() => { if (!roomId) useRoomFx.getState().reset(); }, [roomId]);
   const lastPush = useRef('');
   const badTrack = useRef<string | null>(null);
 
@@ -44,6 +48,20 @@ export function RoomSync() {
       useRoom.getState().set(st);
       if (!st.is_host) follow(st);
     };
+    const data = (e: Event) => { try { return JSON.parse((e as MessageEvent).data); } catch { return null; } };
+    const onRoomPage = () => location.pathname.startsWith('/room/');
+    const myId = () => useAuth.getState().me?.id;
+    es.addEventListener('history', (e) => { const d = data(e); if (d) useRoomFx.getState().setHistory(d.chat ?? [], d.suggestions ?? []); });
+    es.addEventListener('reaction', (e) => { const d = data(e); if (d) { useRoomFx.getState().fly(d.emoji, d.user_id === myId() ? 'вы' : d.name); if (d.user_id !== myId()) haptic('light'); } });
+    es.addEventListener('chat', (e) => { const d = data(e); if (d?.msg) useRoomFx.getState().addChat(d.msg, onRoomPage() || d.msg.user_id === myId()); });
+    es.addEventListener('suggestions', (e) => { const d = data(e); if (d) useRoomFx.getState().setSuggestions(d.suggestions ?? []); });
+    es.addEventListener('suggest', (e) => {
+      const d = data(e); if (!d?.suggestion) return;
+      useRoomFx.getState().addSuggestion(d.suggestion);
+      if (useRoom.getState().room?.is_host && d.suggestion.user_id !== myId()) {
+        toast(`${d.suggestion.name} предлагает «${d.suggestion.track.title}»`, 'info', { label: 'Включить', onClick: () => playSuggestion(roomId, d.suggestion) });
+      }
+    });
     es.addEventListener('closed', () => { toast('Хозяин закрыл комнату', 'info'); useRoom.getState().set(null); es.close(); });
     const hb = setInterval(() => api(`/api/rooms/${roomId}/heartbeat`, { method: 'POST' }).catch(() => {}), 45_000);
     return () => { es.close(); clearInterval(hb); };
@@ -55,6 +73,7 @@ export function RoomSync() {
     let inFlight = false, queued = false;
     const push = (force = false) => {
       const s = usePlayer.getState(); const t = s.queue[s.index];
+      if (s.context?.type === 'game') return;            // a guessing game isn't broadcast to the room
       const key = `${t?.id}|${s.playing}|${Math.round(s.position / 4000)}`;
       if (!force && key === lastPush.current) return;
       if (t && t.id === badTrack.current) return;           // already explained for this track — no repeats
@@ -82,6 +101,13 @@ export function RoomSync() {
     return () => { unsub(); clearInterval(iv); };
   }, [roomId, isHost]);
   return null;
+}
+
+/** Host: play a listener's suggestion now (and drop it from the list). */
+export function playSuggestion(roomId: string, sg: Suggestion) {
+  usePlayer.getState().playTracks([sg.track], 0, { type: 'room', id: roomId, title: 'Слушаем вместе' });
+  api(`/api/rooms/${roomId}/suggest/${sg.id}`, { method: 'DELETE' }).catch(() => {});
+  useRoomFx.getState().setSuggestions(useRoomFx.getState().suggestions.filter((x) => x.id !== sg.id));
 }
 
 // guest side: one notice per problem, no endless retries of a track this device can't play

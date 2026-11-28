@@ -6,7 +6,7 @@ export interface Toast { id: number; text: string; kind: 'ok' | 'error' | 'info'
 type Sheet =
   | { type: 'track-menu'; track: Track; playlistId?: string; entryId?: number; onRemoved?: () => void }
   | { type: 'add-to-playlist'; tracks: Track[] }
-  | { type: 'share'; kind: 'track' | 'playlist' | 'profile' | 'room'; title: string; links: { telegram: string; web: string }; subtitle?: string }
+  | { type: 'share'; kind: 'track' | 'playlist' | 'profile' | 'room'; title: string; links: { telegram: string; web: string }; subtitle?: string; cover?: string | null }
   | { type: 'edit-track'; track: Track }
   | { type: 'playlist-form'; playlist?: Playlist; kind?: 'playlist' | 'collection'; onSaved?: (p: Playlist) => void; addTracks?: string[] }
   | { type: 'sleep' }

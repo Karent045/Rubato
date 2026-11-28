@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { clsx } from 'clsx';
 import { motion } from 'framer-motion';
-import { BarChart3, Clock, Disc3, Heart, Home, Library, Palette, Plus, Search, Settings, Shield, Sparkles, Upload, User, Users, Radio } from 'lucide-react';
+import { BarChart3, Clock, Disc3, Heart, Home, Library, Palette, Plus, Search, Settings, Shield, Sparkles, Upload, User, Users, Radio, Gamepad2, Trophy } from 'lucide-react';
 import { useAuth } from '@/store/auth';
 import { usePlayer } from '@/store/player';
 import { engine } from '@/lib/engine';
@@ -12,6 +12,8 @@ import { initWave } from '@/lib/wave';
 import { initHotkeys } from '@/lib/hotkeys';
 import { initTelegram, backButton, inTelegram } from '@/lib/telegram';
 import { MiniPlayer } from './player/MiniPlayer';
+import { AchievementToasts } from './AchievementToasts';
+import { RoomReactions } from './RoomFx';
 import { FullPlayer } from './player/FullPlayer';
 import { EmbedPlayer } from './player/EmbedPlayer';
 import { SoundCloudHost } from './player/SoundCloudHost';
@@ -36,6 +38,8 @@ const NAV = [
   { href: '/recent', label: 'Недавно добавленные', icon: Sparkles },
   { href: '/stats', label: 'Статистика', icon: BarChart3 },
   { href: '/room/new', label: 'Слушать вместе', icon: Users },
+  { href: '/game', label: 'Угадай мелодию', icon: Gamepad2 },
+  { href: '/achievements', label: 'Достижения', icon: Trophy },
   { href: '/appearance', label: 'Оформление', icon: Palette },
 ];
 const MOBILE_NAV = [
@@ -125,7 +129,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const sub = useAuth((s) => s.me?.subscription);
   const error = useAuth((s) => s.error);
   const startPath = useAuth((s) => s.startPath);
-  const hasTrack = usePlayer((s) => s.index >= 0);
+  const hasTrack = usePlayer((s) => s.index >= 0 && s.context?.type !== 'game');
   const path = usePathname();
   const router = useRouter();
   const [booted, setBooted] = useState(false);
@@ -163,6 +167,8 @@ export function AppShell({ children }: { children: ReactNode }) {
       <SoundCloudHost />
       <Sheets />
       <RoomSync />
+      <RoomReactions />
+      <AchievementToasts />
       <Toasts />
     </>
   );

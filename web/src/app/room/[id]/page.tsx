@@ -9,6 +9,7 @@ import { usePlayer } from '@/store/player';
 import { useUI, toastError } from '@/store/ui';
 import { Cover, EqBars, PageLoader, ErrorBox } from '@/components/ui';
 import { PlayButton } from '@/components/player/Controls';
+import { ReactionBar, RoomChat, Suggestions } from '@/components/RoomPanels';
 
 export default function RoomPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -54,6 +55,11 @@ export default function RoomPage({ params }: { params: Promise<{ id: string }> }
           </div>
         </div>
       </motion.div>
+      <ReactionBar roomId={room.id} />
+      <div className="mt-6 grid gap-6 lg:grid-cols-2">
+        <RoomChat roomId={room.id} />
+        <Suggestions roomId={room.id} isHost={room.is_host} />
+      </div>
       <section className="glass mt-6 rounded-[28px] p-5">
         <h2 className="h-section mb-3">В комнате · {room.members.length}</h2>
         <div className="flex flex-wrap gap-3">{room.members.map((m) => (

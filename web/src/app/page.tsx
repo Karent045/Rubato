@@ -7,6 +7,9 @@ import { usePlayer } from '@/store/player';
 import { useUI } from '@/store/ui';
 import { Cover, EqBars, ErrorBox, SectionHead, Shelf, Skeleton, Empty } from '@/components/ui';
 import { WaveCard } from '@/components/WaveCard';
+import { HomeFunRow } from '@/components/StreakCard';
+import { useEffect } from 'react';
+import { startWave } from '@/lib/wave';
 import { TrackCard, PlaylistCard } from '@/components/Cards';
 import { TrackList } from '@/components/TrackRow';
 import { greeting, fmtTime } from '@/lib/format';
@@ -20,6 +23,8 @@ interface Home {
 
 export default function HomePage() {
   const { data, error, reload } = useApi<Home>('/api/home');
+  // t.me/…?startapp=wave → straight into «Моя волна»
+  useEffect(() => { if (new URLSearchParams(location.search).get('wave') === '1') { history.replaceState(null, '', '/'); startWave(null); } }, []);
   if (error && !data) return <ErrorBox error={error} retry={reload} />;
   if (!data) return <HomeSkeleton />;
   const hero = data.continue?.track ?? data.recent[0] ?? data.recently_added[0] ?? data.popular[0];
@@ -35,6 +40,8 @@ export default function HomePage() {
       </header>
 
       <WaveCard moods={data.moods} />
+
+      <HomeFunRow />
 
       {data.recent.length >= 3 && (
         <Link href="/wrapped" className="group flex items-center gap-4 overflow-hidden rounded-[24px] bg-gradient-to-r from-wine-500/60 via-ember/30 to-transparent p-4 ring-1 ring-white/[0.06] transition hover:ring-ember/40">

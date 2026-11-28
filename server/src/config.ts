@@ -12,7 +12,8 @@ const schema = z.object({
   MEDIA_SECRET: z.string().min(16).default('dev-only-media-secret-change-me!!'),
   BOT_TOKEN: z.string().default(''),
   BOT_USERNAME: z.string().default('rubato_music_bot'),
-  BOT_MAIN_APP: bool(false), // true if a Main Mini App is configured in BotFather (enables ?startapp= links)
+  BOT_MAIN_APP: bool(false), // true if a Main Mini App is configured in BotFather (enables ?startapp= links). Also auto-detected via getMe.
+  BOT_APP_SHORT_NAME: z.string().regex(/^[A-Za-z0-9_]{0,64}$/).default(''), // optional: Mini App made with /newapp → t.me/<bot>/<short>?startapp=
   BOT_MODE: z.enum(['polling', 'webhook', 'off']).default('polling'),
   BOT_WEBHOOK_SECRET: z.string().default(''),
   TELEGRAM_API_ROOT: z.string().default('https://api.telegram.org'),
@@ -73,13 +74,24 @@ if (isProd) {
   if (config.DEV_AUTH) throw new Error('DEV_AUTH must be disabled in production');
 }
 
-export function shareLinks(kind: 'track' | 'playlist' | 'profile' | 'room' | 'sc', id: string) {
+// getMe().has_main_web_app — refreshed by the bot, so links switch to "open the app" as soon as
+// the Main Mini App is turned on in BotFather, without a redeploy
+let mainAppDetected = false;
+export const setMainAppDetected = (v: boolean) => { mainAppDetected = v; };
+export const directAppLinks = () => !!config.BOT_APP_SHORT_NAME || config.BOT_MAIN_APP || mainAppDetected;
+
+/** A t.me link that opens the Mini App itself (straight on the right screen), or the bot chat as a fallback. */
+export function appLink(param: string) {
+  if (config.BOT_APP_SHORT_NAME) return `https://t.me/${config.BOT_USERNAME}/${config.BOT_APP_SHORT_NAME}?startapp=${param}`;
+  if (config.BOT_MAIN_APP || mainAppDetected) return `https://t.me/${config.BOT_USERNAME}?startapp=${param}`;
+  return `https://t.me/${config.BOT_USERNAME}?start=${param}`;
+}
+
+export function shareLinks(kind: 'track' | 'playlist' | 'profile' | 'room' | 'sc' | 'game', id: string) {
   const param = `${kind}_${id}`;
   return {
-    telegram: config.BOT_MAIN_APP
-      ? `https://t.me/${config.BOT_USERNAME}?startapp=${param}`
-      : `https://t.me/${config.BOT_USERNAME}?start=${param}`,
+    telegram: appLink(param),
     bot: `https://t.me/${config.BOT_USERNAME}?start=${param}`,
-    web: kind === 'sc' ? `${config.WEBAPP_URL}/play/sc/${id}` : `${config.WEBAPP_URL}/${kind === 'profile' ? 'u' : kind}/${id}`,
+    web: kind === 'sc' ? `${config.WEBAPP_URL}/play/sc/${id}` : kind === 'game' ? `${config.WEBAPP_URL}/game?challenge=${id}` : `${config.WEBAPP_URL}/${kind === 'profile' ? 'u' : kind}/${id}`,
   };
 }

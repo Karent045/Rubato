@@ -5,7 +5,8 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { Bot, InlineKeyboard, type Context } from 'grammy';
 import type { InlineQueryResultArticle } from 'grammy/types';
-import { config, shareLinks } from '../config.js';
+import { config, shareLinks, setMainAppDetected, appLink } from '../config.js';
+import { achievementsOf } from '../lib/achievements.js';
 import { q, one } from '../db/index.js';
 import { upsertTgUser, createLoginToken, loginCheckCode } from '../routes/auth.js';
 import { resolveStartParam } from '../routes/social.js';
@@ -127,6 +128,11 @@ async function handleStartParam(ctx: Context, u: UserRow, param: string) {
   if (r.type === 'track') await sendTrackCard(ctx, u, r.id);
   else if (r.type === 'playlist') await sendPlaylistCard(ctx, u, r.id);
   else if (r.type === 'profile') await ctx.reply('👤 Музыкальный профиль', { reply_markup: appBtn('Открыть профиль', r.path) });
+  else if (r.type === 'game') {
+    const c = r.id ? await one(`SELECT g.score, u.first_name FROM game_sessions g JOIN users u ON u.id=g.user_id WHERE g.id=$1 AND g.finished_at IS NOT NULL`, [r.id]) : null;
+    await ctx.reply(c ? `⚔️ <b>${esc(c.first_name || 'Друг')}</b> бросает вам вызов в «Угадай мелодию»: <b>${c.score}</b> очков. Сможете больше?` : '🎮 Угадай мелодию',
+      { parse_mode: 'HTML', reply_markup: appBtn(c ? '⚔️ Принять вызов' : '🎮 Играть', r.path) });
+  }
   else if (r.type === 'room') await ctx.reply('🎧 Вас пригласили слушать музыку вместе!', { reply_markup: appBtn('Присоединиться', r.path) });
   else if (r.type === 'upload') await ctx.reply('Загрузка музыки', { reply_markup: appBtn('⬆️ Открыть загрузку', '/upload') });
   return true;
@@ -162,11 +168,14 @@ const HELP = `🎧 <b>${config.APP_NAME}</b> — ваша музыкальная
 • Пришлите ссылку на трек или плей-лист платформы — открою его
 • Напишите название песни — найду и добавлю в один тап
 • В любом чате: @${config.BOT_USERNAME} название — поделиться треком
+• 🎮 «Угадай мелодию» — 10 раундов, рейтинг недели и вызовы друзьям
 
 <b>Команды</b>
 /music — открыть платформу
 /wave — моя волна
 /top — популярное сейчас
+/game — угадай мелодию
+/achievements — мои достижения
 /search — найти песню
 /library — моя библиотека
 /playlists — мои плей-листы
@@ -221,7 +230,7 @@ export function createBot() {
     if (param === 'login') return sendLoginLink(ctx, u);
     if (param && (await handleStartParam(ctx, u, param))) return;
     const text = `Привет, ${esc(u.first_name || 'друг')}! 👋\n\n<b>${config.APP_NAME}</b> — вся музыка прямо в Telegram.\n\n🔎 Напишите название песни — найду\n🌊 «Моя волна» — бесконечный поток под ваш вкус\n💿 Плейлисты, подборки, живые фоны\n👥 Слушайте вместе с друзьями`;
-    const kb = appBtn('🎧 Открыть Rubato', '/').row().text('🔥 Популярное', 'top').text('🌊 Моя волна', 'wave').row().text('❓ Что я умею', 'help');
+    const kb = appBtn('🎧 Открыть Rubato', '/').row().text('🔥 Популярное', 'top').text('🌊 Моя волна', 'wave').row().text('🎮 Угадай мелодию', 'game').text('❓ Что я умею', 'help');
     // banner is optional: if Telegram can't fetch it (e.g. local dev), fall back to text
     try { if (!canUseWebAppButtons()) throw 0; await ctx.replyWithPhoto(webAppUrl('/bot-banner.jpg'), { caption: text, parse_mode: 'HTML', reply_markup: kb }); }
     catch { await ctx.reply(text, { parse_mode: 'HTML', reply_markup: kb }); }
@@ -423,6 +432,19 @@ export function createBot() {
   });
   bot.command('top', async (ctx) => { if (await userOf(ctx)) await sendTop(ctx); });
   bot.command('wave', async (ctx) => { if (await userOf(ctx)) await sendWaveInfo(ctx); });
+  bot.command('game', async (ctx) => {
+    if (!(await userOf(ctx))) return;
+    await ctx.reply('🎮 <b>Угадай мелодию</b>\n\n10 отрывков по 15 секунд — выберите правильный трек из четырёх. Чем быстрее ответ, тем больше очков, серия правильных ответов умножает счёт.\n\nЛучший результат недели попадает в рейтинг 🏆',
+      { parse_mode: 'HTML', reply_markup: appBtn('🎮 Играть', '/game') });
+  });
+  bot.callbackQuery('game', async (ctx) => { await ctx.answerCallbackQuery(); await ctx.reply('🎮 Угадай мелодию', { reply_markup: appBtn('🎮 Играть', '/game') }); });
+  bot.command('achievements', async (ctx) => {
+    const u = await userOf(ctx); if (!u) return;
+    const a = await achievementsOf(u.id);
+    const got = a.items.filter((i) => i.unlocked).map((i) => i.emoji).join(' ');
+    await ctx.reply(`🏅 <b>Достижения: ${a.unlocked} из ${a.total}</b>\n${got || 'Пока ни одного — включите музыку!'}\n\n🔥 Серия: ${a.streak.current} дн. подряд (рекорд ${a.streak.best})`,
+      { parse_mode: 'HTML', reply_markup: appBtn('🏅 Все достижения', '/achievements') });
+  });
   bot.command('search', async (ctx) => {
     if (!(await userOf(ctx))) return;
     const query = (ctx.match ?? '').toString().trim();
@@ -514,7 +536,13 @@ export function createBot() {
         ORDER BY (t.embed->>'sc_plays')::bigint DESC NULLS LAST LIMIT 15`);
       found = rows.map((t) => ({ kind: 'track' as const, id: t.id, title: t.title, artist: t.artist, duration_ms: t.duration_ms, thumb: t.cover_key ? coverUrl(t.cover_key) : null }));
     } else found = await findMusic(query, 15);
-    const results: InlineQueryResultArticle[] = found.map((f) => {
+    const results: InlineQueryResultArticle[] = [];
+    if (/^(игра|игру|game|угадай)/i.test(query) || query.length < 2) {
+      results.push({ type: 'article', id: 'game', title: '🎮 Угадай мелодию — сыграем?', description: '10 отрывков, 4 варианта, кто быстрее угадает',
+        input_message_content: { message_text: '🎮 <b>Угадай мелодию в Rubato</b>\n\n10 отрывков по 15 секунд. Угадаешь больше меня?', parse_mode: 'HTML' },
+        reply_markup: new InlineKeyboard().url('🎮 Играть', appLink('game')) });
+    }
+    results.push(...found.map((f): InlineQueryResultArticle => {
       const links = shareLinks(f.kind === 'track' ? 'track' : 'sc', f.id);
       const thumb = f.thumb && /^https:\/\//.test(f.thumb) ? f.thumb : config.PUBLIC_API_URL && f.thumb ? `${config.PUBLIC_API_URL}${f.thumb}` : null;
       return {
@@ -523,11 +551,21 @@ export function createBot() {
         input_message_content: { message_text: `🎵 <b>${esc(f.title)}</b> — ${esc(f.artist)}`, parse_mode: 'HTML' },
         reply_markup: new InlineKeyboard().url('▶️ Слушать в Rubato', links.telegram),
       };
-    });
-    await ctx.answerInlineQuery(results, { cache_time: 30, is_personal: false, button: { text: query.length < 2 ? '🔥 Популярное — или начните вводить название' : '🎧 Открыть Rubato', start_parameter: 'inline' } });
+    }));
+    await ctx.answerInlineQuery(results, { cache_time: 30, is_personal: false, button: canUseWebAppButtons()
+      ? { text: query.length < 2 ? '🔥 Популярное — или начните вводить название' : '🎧 Открыть Rubato', web_app: { url: webAppUrl('/') } }
+      : { text: '🎧 Открыть Rubato', start_parameter: 'inline' } });
   });
 
   return bot;
+}
+
+/** Watches whether a Main Mini App is configured (BotFather → Bot Settings → Configure Mini App). */
+export function watchMainApp(bot: Bot) {
+  const check = () => bot.api.getMe().then((me) => setMainAppDetected(!!(me as any).has_main_web_app)).catch(() => {});
+  check();
+  const t = setInterval(check, 5 * 60_000); t.unref?.();
+  return () => clearInterval(t);
 }
 
 export async function setupBotProfile(bot: Bot) {
@@ -535,6 +573,8 @@ export async function setupBotProfile(bot: Bot) {
     { command: 'music', description: '🎧 Открыть Rubato' },
     { command: 'wave', description: '🌊 Моя волна' },
     { command: 'top', description: '🔥 Популярное сейчас' },
+    { command: 'game', description: '🎮 Угадай мелодию' },
+    { command: 'achievements', description: '🏅 Мои достижения' },
     { command: 'search', description: '🔎 Найти песню' },
     { command: 'library', description: 'Моя библиотека' },
     { command: 'playlists', description: 'Мои плей-листы' },
