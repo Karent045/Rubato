@@ -117,3 +117,18 @@ test('SoundCloud link in chat: card with "save and listen" (or a clear error whe
   assert.match(p.text, /ссылк|медиатек/i);
   assert.doesNotMatch(p.text, /SoundCloud/, 'the source is not advertised in chat');
 });
+
+test('desktop sign-in in the bot: /start shows a check code and needs an explicit tap (anti-phishing)', async () => {
+  const code = 'AbCdEfGhIjKlMnOpQrStUv';
+  await q(`INSERT INTO login_requests(code, expires_at) VALUES ($1, now() + interval '5 minutes')`, [code]);
+  await msg({ text: `/start dl_${code}`, entities: [{ type: 'bot_command', offset: 0, length: 6 }] });
+  const p = last('sendMessage');
+  const { loginCheckCode } = await import('../src/routes/auth.js');
+  assert.match(p.text, new RegExp(loginCheckCode(code)));
+  assert.equal(p.reply_markup.inline_keyboard[0][0].callback_data, `dlok:${code}`);
+  const [before] = await q('SELECT user_id FROM login_requests WHERE code=$1', [code]);
+  assert.equal(before.user_id, null, 'not signed in by /start alone');
+  await cb(`dlok:${code}`);
+  const [after] = await q('SELECT user_id FROM login_requests WHERE code=$1', [code]);
+  assert.ok(after.user_id, 'confirmed by the button');
+});

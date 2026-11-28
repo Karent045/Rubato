@@ -660,3 +660,18 @@ test('listening together: catalogue/link tracks are shareable; a private upload 
   }
   await api(A)('POST', `/api/rooms/${room.id}/leave`);
 });
+
+test('desktop sign-in request: pending → approved in the bot → session issued exactly once', async () => {
+  const { q } = await import('../src/db/index.js');
+  const r = (await api(null)('POST', '/api/auth/request', {})).body;
+  assert.match(r.code, /^[A-Za-z0-9_-]{22}$/);
+  assert.match(r.check, /^\d{4}$/);
+  assert.equal(r.bot_url, `https://t.me/rubato_test_bot?start=dl_${r.code}`);
+  assert.deepEqual((await api(null)('GET', `/api/auth/request/${r.code}`)).body, { pending: true });
+  const [bob] = await q(`SELECT id FROM users WHERE tg_id = 222`);
+  await q('UPDATE login_requests SET user_id=$2 WHERE code=$1', [r.code, bob.id]);
+  const ok = await api(null)('GET', `/api/auth/request/${r.code}`);
+  assert.equal(ok.status, 200); assert.ok(ok.body.token);
+  assert.equal((await api(null)('GET', `/api/auth/request/${r.code}`)).status, 404, 'cannot be used twice');
+  assert.equal((await api(null)('GET', '/api/auth/request/bad')).status, 400);
+});

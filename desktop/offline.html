@@ -1,0 +1,13 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Rubato</title>
+<style>html,body{margin:0;height:100%;background:#0a0507;color:#fff;font-family:Segoe UI,system-ui,sans-serif}
+.w{height:100%;display:grid;place-items:center;text-align:center;background:radial-gradient(80% 60% at 20% 0%,#3a0d1a,transparent 60%)}
+.l{width:84px;height:84px;margin:0 auto 22px;border-radius:24px;background:linear-gradient(135deg,#ff4d6d,#7a0d22);display:grid;place-items:center;box-shadow:0 0 40px rgba(255,77,109,.5)}
+h1{font-size:22px;margin:0 0 8px}p{color:#bfa9b1;margin:0 0 22px}button{background:#ff4d6d;color:#fff;border:0;border-radius:999px;padding:12px 26px;font-size:15px;font-weight:600;cursor:pointer}</style></head>
+<body><div class="w"><div><div class="l"><svg viewBox="0 0 24 24" width="48" height="48" fill="none"><path d="M5 15c2-6 4-6 5 0s3 6 5 0 3-6 4-2" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></svg></div>
+<h1>Не удаётся подключиться</h1><p id="t">Проверьте интернет. Пробуем снова через <b id="s">10</b> с…</p><button id="b">Повторить сейчас</button></div></div>
+<script>
+const url = new URLSearchParams(location.search).get('url') || 'https://my-tg-bot-hblz.onrender.com';
+let n = 10; const go = () => { location.href = url; };
+document.getElementById('b').onclick = go;
+setInterval(() => { n--; document.getElementById('s').textContent = n; if (n <= 0) go(); }, 1000);
+</script></body></html>

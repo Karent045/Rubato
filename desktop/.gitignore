@@ -1,0 +1,4 @@
+node_modules/
+dist/
+installer/app.zip
+installer/uninstall.exe

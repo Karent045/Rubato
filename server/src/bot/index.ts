@@ -7,7 +7,7 @@ import { Bot, InlineKeyboard, type Context } from 'grammy';
 import type { InlineQueryResultArticle } from 'grammy/types';
 import { config, shareLinks } from '../config.js';
 import { q, one } from '../db/index.js';
-import { upsertTgUser, createLoginToken } from '../routes/auth.js';
+import { upsertTgUser, createLoginToken, loginCheckCode } from '../routes/auth.js';
 import { resolveStartParam } from '../routes/social.js';
 import { createUploadedTrack, checkQuota, saveSoundCloudTrack, saveSoundCloudFromApi } from '../routes/upload.js';
 import { getTrackFor, canSave, linkVisibility, type TrackRow, type UserRow } from '../lib/access.js';
@@ -62,6 +62,16 @@ async function sendPlaylistCard(ctx: Context, u: UserRow, id: string) {
 }
 
 async function handleStartParam(ctx: Context, u: UserRow, param: string) {
+  // sign-in request from the desktop app / a browser
+  const dl = /^dl_([A-Za-z0-9_-]{16,40})$/.exec(param);
+  if (dl) {
+    // never sign in on /start alone (someone could send you their link): ask for an explicit confirmation with a code to compare
+    const ok = await one(`SELECT 1 FROM login_requests WHERE code=$1 AND user_id IS NULL AND used_at IS NULL AND expires_at > now()`, [dl[1]]);
+    if (!ok) { await ctx.reply('⌛ Этот запрос на вход устарел. Нажмите «Войти через Telegram» в приложении ещё раз.'); return true; }
+    await ctx.reply(`💻 <b>Вход в Rubato на компьютере</b>\n\nКод в приложении должен быть: <b>${loginCheckCode(dl[1])}</b>\n\nЕсли вы сейчас ничего не открывали — не нажимайте кнопку.`,
+      { parse_mode: 'HTML', reply_markup: new InlineKeyboard().text('✅ Это я — войти', `dlok:${dl[1]}`) });
+    return true;
+  }
   const r = resolveStartParam(param);
   if (!r) return false;
   if (r.type === 'track') await sendTrackCard(ctx, u, r.id);
@@ -338,6 +348,13 @@ export function createBot() {
       await ctx.answerCallbackQuery('Сохранено');
       await ctx.editMessageText('🔖 Ссылка сохранена в библиотеке (раздел «TikTok»), воспроизводится через официальный плеер TikTok.', { reply_markup: appBtn('Открыть', `/track/${id}`) }).catch(() => {});
     } catch (e: any) { await ctx.answerCallbackQuery({ text: `Не удалось: ${e.message}`, show_alert: true }); }
+  });
+
+  bot.callbackQuery(/^dlok:([A-Za-z0-9_-]{16,40})$/, async (ctx) => {
+    const u = await userOf(ctx); if (!u) return;
+    const r = await one(`UPDATE login_requests SET user_id=$2 WHERE code=$1 AND user_id IS NULL AND used_at IS NULL AND expires_at > now() RETURNING code`, [ctx.match[1], u.id]);
+    await ctx.answerCallbackQuery(r ? 'Готово' : 'Запрос устарел');
+    await ctx.editMessageText(r ? '✅ Вход подтверждён — вернитесь в приложение Rubato, оно откроется само.' : '⌛ Запрос на вход устарел. Нажмите «Войти через Telegram» в приложении ещё раз.').catch(() => {});
   });
 
   bot.callbackQuery(/^scp:(\d{1,20})$/, async (ctx) => {
