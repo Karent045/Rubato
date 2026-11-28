@@ -19,6 +19,7 @@ import { displayName, coverUrl } from '../lib/serialize.js';
 import { addTracks } from '../routes/playlists.js';
 import { logError } from '../lib/log.js';
 import { HttpError } from '../lib/errors.js';
+import { isSubscribed, requiredChannel, channelUrl } from '../lib/subscription.js';
 import { saveImage } from '../lib/images.js';
 
 const BOT_API_FILE_LIMIT = 20 * 1024 * 1024; // cloud Bot API getFile limit; use a local Bot API server for up to 2 GB
@@ -122,6 +123,31 @@ export function createBot() {
   const bot = new Bot(config.BOT_TOKEN, { client: { apiRoot: config.TELEGRAM_API_ROOT } });
 
   bot.catch(async (err) => { await logError('bot', err.error, { update: err.ctx.update.update_id }); });
+
+  // ---- Mandatory channel subscription: nothing works until the user joins the channel ----
+  const gateKb = (ch: string, param = '') => new InlineKeyboard().url(`📢 Подписаться на ${ch}`, channelUrl(ch)).row().text('✅ Я подписался', `subchk:${param}`.slice(0, 64));
+  const gateText = (ch: string) => `🎧 <b>${config.APP_NAME}</b> — полностью бесплатный.\n\nЕдинственное условие — подписка на наш канал ${ch}. Подпишитесь и нажмите «Я подписался» 👇`;
+  bot.callbackQuery(/^subchk:(.*)$/, async (ctx) => {
+    const u = await userOf(ctx); if (!u) return;
+    const ch = await requiredChannel();
+    if (ch && !(await isSubscribed(u, true))) return ctx.answerCallbackQuery({ text: `Пока не видим подписку на ${ch}. Подпишитесь и нажмите ещё раз.`, show_alert: true });
+    await ctx.answerCallbackQuery('Спасибо за подписку! 🎉');
+    await ctx.editMessageText('✅ Подписка подтверждена — добро пожаловать в Rubato!', { reply_markup: appBtn('🎧 Открыть музыку', '/') }).catch(() => {});
+    const param = ctx.match[1];
+    if (param) await handleStartParam(ctx, u, param).catch(() => {});
+  });
+  bot.use(async (ctx, next) => {
+    if (!ctx.from || ctx.from.is_bot) return next();
+    const ch = await requiredChannel();
+    if (!ch) return next();
+    const u = await upsertTgUser({ id: ctx.from.id, first_name: ctx.from.first_name, last_name: ctx.from.last_name, username: ctx.from.username, language_code: ctx.from.language_code });
+    if (await isSubscribed(u)) return next();
+    if (ctx.inlineQuery) return ctx.answerInlineQuery([], { cache_time: 5, is_personal: true, button: { text: `Подпишитесь на ${ch}, чтобы пользоваться`, start_parameter: 'sub' } }).catch(() => {});
+    if (ctx.callbackQuery) return ctx.answerCallbackQuery({ text: `Сначала подпишитесь на ${ch}`, show_alert: true }).catch(() => {});
+    if (ctx.chat?.type !== 'private') return;
+    const param = ctx.message?.text?.match(/^\/start\s+(\S+)/)?.[1] ?? '';
+    return ctx.reply(gateText(ch), { parse_mode: 'HTML', reply_markup: gateKb(ch, param === 'sub' ? '' : param) });
+  });
 
   bot.command('start', async (ctx) => {
     const u = await userOf(ctx); if (!u) return;

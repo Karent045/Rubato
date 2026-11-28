@@ -1,6 +1,6 @@
 'use client';
 import { create } from 'zustand';
-import { api, loadToken, setToken, onAuthError } from '@/lib/api';
+import { api, loadToken, setToken, onAuthError, onSubscribeRequired } from '@/lib/api';
 import { tg, startParam } from '@/lib/telegram';
 import type { Me } from '@/lib/types';
 import { usePlayer } from './player';
@@ -22,6 +22,7 @@ function routeFromStartParam(p: string | null): string | null {
 export const useAuth = create<AuthState>((set, get) => ({
   status: 'loading', me: null, error: null, startPath: null,
   boot: async () => {
+    onSubscribeRequired(() => { const me = get().me; if (me?.subscription) set({ me: { ...me, subscription: { ...me.subscription, subscribed: false } } }); else get().refreshMe().catch(() => {}); });
     onAuthError(() => { if (get().status === 'authed' && !tg()) { setToken(null); set({ status: 'guest', me: null }); } });
     const w = tg();
     try {

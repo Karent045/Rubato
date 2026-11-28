@@ -172,6 +172,7 @@ export default async function adminRoutes(app: FastifyInstance) {
         uploads_enabled: z.boolean(), public_uploads_enabled: z.boolean(),
         max_upload_mb: z.number().int().min(1).max(2000), user_quota_mb: z.number().int().min(10).max(1_000_000),
         maintenance_message: z.string().max(500),
+        required_channel: z.string().trim().max(80).regex(/^(|@?[A-Za-z0-9_]{4,64}|https?:\/\/t\.me\/[A-Za-z0-9_]{4,64})$/, 'Укажите канал в виде @username'),
       }).partial().parse(req.body);
       for (const [k, v] of Object.entries(b)) await q('INSERT INTO settings(key, value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value', [k, JSON.stringify(v)]);
       invalidateSettings();

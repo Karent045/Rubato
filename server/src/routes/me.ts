@@ -1,3 +1,4 @@
+import { subscriptionState } from '../lib/subscription.js';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { one, q } from '../db/index.js';
@@ -34,7 +35,9 @@ export async function meSummary(userId: number) {
 }
 
 export default async function meRoutes(app: FastifyInstance) {
-  app.get('/api/me', { preHandler: requireUser }, async (req) => meSummary(uid(req)));
+  app.get('/api/me', { preHandler: requireUser }, async (req) => ({ ...(await meSummary(uid(req))), subscription: await subscriptionState(req.user!) }));
+  // "I subscribed" button: re-check right now
+  app.post('/api/subscription', { preHandler: requireUser, config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (req) => subscriptionState(req.user!, true));
 
   app.patch('/api/me', { preHandler: requireUser }, async (req) => {
     const b = z.object({

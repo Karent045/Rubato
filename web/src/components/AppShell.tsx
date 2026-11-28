@@ -21,6 +21,7 @@ import { RoomSync } from './RoomSync';
 import { useApi } from '@/lib/api';
 import { Background } from './backgrounds/Background';
 import { PageTransition } from './PageTransition';
+import { SubscribeGate } from './SubscribeGate';
 
 const NAV = [
   { href: '/', label: 'Главная', icon: Home },
@@ -119,6 +120,7 @@ function BottomNav() {
 
 export function AppShell({ children }: { children: ReactNode }) {
   const status = useAuth((s) => s.status);
+  const sub = useAuth((s) => s.me?.subscription);
   const error = useAuth((s) => s.error);
   const startPath = useAuth((s) => s.startPath);
   const hasTrack = usePlayer((s) => s.index >= 0);
@@ -140,6 +142,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   if (!booted || status === 'loading') return <div className="grid min-h-dvh place-items-center"><Backdrop /><div className="flex flex-col items-center gap-5"><Logo /><Spinner /></div></div>;
   if (status === 'error') return <div className="grid min-h-dvh place-items-center p-6 text-center"><Backdrop /><div><Logo /><p className="mt-6 font-semibold">Не удалось войти</p><p className="mt-1 text-sm text-fog">{error}</p><button className="btn-primary mt-5" onClick={() => location.reload()}>Повторить</button></div></div>;
   if (status === 'guest') return <><Backdrop /><LoginScreen /><Toasts /></>;
+  if (sub?.required && !sub.subscribed) return <><Backdrop /><SubscribeGate sub={sub} /><Toasts /></>;
 
   return (
     <>

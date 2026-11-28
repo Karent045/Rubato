@@ -21,6 +21,7 @@ export interface Playlist {
 }
 export interface Mood { id: string; title: string; subtitle: string; colors: [string, string] }
 export interface Me {
+  subscription?: { required: boolean; subscribed: boolean; channel: string | null; url: string | null };
   id: number; tg_id: number; name: string; first_name: string; username: string | null; bio: string | null; avatar_url: string | null;
   privacy: { profile_public: boolean; show_activity: boolean; show_history: boolean; show_favorites: boolean; links_public?: boolean };
   prefs: { crossfade_sec?: number; radio?: boolean; volume?: number; background?: string; bg_dim?: number; bg_motion?: boolean };

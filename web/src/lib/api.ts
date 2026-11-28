@@ -13,6 +13,9 @@ export class ApiError extends Error { constructor(public status: number, message
 type Listener = (e: ApiError) => void;
 const authListeners = new Set<Listener>();
 export const onAuthError = (f: Listener) => { authListeners.add(f); return () => authListeners.delete(f); };
+const subListeners = new Set<Listener>();
+/** Fired when the server says the channel subscription is required. */
+export const onSubscribeRequired = (f: Listener) => { subListeners.add(f); return () => subListeners.delete(f); };
 
 export async function api<T = any>(path: string, opts: { method?: string; body?: unknown; form?: FormData; signal?: AbortSignal; admin?: boolean } = {}): Promise<T> {
   const headers: Record<string, string> = {};
@@ -33,6 +36,7 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   if (!res.ok) {
     const err = new ApiError(res.status, data?.message ?? `Ошибка ${res.status}`, data?.error);
     if (res.status === 401 && !opts.admin) authListeners.forEach((f) => f(err));
+    if (res.status === 403 && data?.error === 'subscribe_required') subListeners.forEach((f) => f(err));
     throw err;
   }
   return data as T;

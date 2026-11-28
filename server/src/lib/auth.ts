@@ -3,6 +3,8 @@ import { one, q } from '../db/index.js';
 import { verifySession, verifyAdmin } from './tokens.js';
 import { forbidden, unauthorized } from './errors.js';
 import type { UserRow } from './access.js';
+import { isSubscribed, requiredChannel } from './subscription.js';
+import { HttpError } from './errors.js';
 
 declare module 'fastify' {
   interface FastifyRequest { user?: UserRow; admin?: string }
@@ -37,6 +39,12 @@ export async function requireUser(req: FastifyRequest, _reply: FastifyReply) {
   const u = await loadUser(req);
   if (!u) throw unauthorized();
   if (u.is_banned) throw forbidden(`Аккаунт заблокирован${u.ban_reason ? `: ${u.ban_reason}` : ''}`);
+  // mandatory channel subscription: everything except loading your profile and re-checking is closed until subscribed
+  const path = req.url.split('?')[0];
+  if (path !== '/api/me' && path !== '/api/subscription' && !(await isSubscribed(u))) {
+    const ch = await requiredChannel();
+    throw new HttpError(403, `Подпишитесь на канал ${ch}, чтобы пользоваться Rubato`, 'subscribe_required');
+  }
 }
 /** Attaches user if a valid token is present, but doesn't require it. */
 export async function optionalUser(req: FastifyRequest) {

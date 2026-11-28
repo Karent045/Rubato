@@ -232,7 +232,7 @@ function SettingsTab() {
   useEffect(() => { if (data) setS(data); }, [data]);
   if (!s) return <Spinner />;
   const save = async () => {
-    try { await adm('/api/admin/settings', { method: 'PUT', body: { uploads_enabled: s.uploads_enabled, public_uploads_enabled: s.public_uploads_enabled, max_upload_mb: Number(s.max_upload_mb), user_quota_mb: Number(s.user_quota_mb), maintenance_message: s.maintenance_message ?? '' } }); toast('Настройки сохранены'); reload(); }
+    try { await adm('/api/admin/settings', { method: 'PUT', body: { uploads_enabled: s.uploads_enabled, public_uploads_enabled: s.public_uploads_enabled, max_upload_mb: Number(s.max_upload_mb), user_quota_mb: Number(s.user_quota_mb), maintenance_message: s.maintenance_message ?? '', required_channel: s.required_channel ?? '' } }); toast('Настройки сохранены'); reload(); }
     catch (e) { toastError(e); }
   };
   return (
@@ -241,6 +241,7 @@ function SettingsTab() {
       <Toggle checked={!!s.public_uploads_enabled} onChange={(v) => setS({ ...s, public_uploads_enabled: v })} label="Разрешить публичные треки" />
       <label className="block py-2"><span className="label mb-2 block">Максимальный размер файла, МБ</span><input type="number" className="input" value={s.max_upload_mb} onChange={(e) => setS({ ...s, max_upload_mb: e.target.value })} /></label>
       <label className="block py-2"><span className="label mb-2 block">Квота пользователя, МБ</span><input type="number" className="input" value={s.user_quota_mb} onChange={(e) => setS({ ...s, user_quota_mb: e.target.value })} /></label>
+      <label className="block py-2"><span className="label mb-2 block">Обязательная подписка на канал</span><input className="input" placeholder="@RubatoSy — оставьте пустым, чтобы отключить" value={s.required_channel ?? ''} onChange={(e) => setS({ ...s, required_channel: e.target.value })} /><span className="mt-1 block text-xs text-fog">Бот должен быть администратором этого канала — иначе Telegram не даёт проверить подписку (тогда пускаем всех).</span></label>
       <label className="block py-2"><span className="label mb-2 block">Сообщение о техработах</span><input className="input" value={s.maintenance_message ?? ''} onChange={(e) => setS({ ...s, maintenance_message: e.target.value })} /></label>
       <button onClick={save} className="btn-primary w-full">Сохранить</button>
     </div>

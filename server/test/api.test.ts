@@ -604,3 +604,24 @@ test('soundcloud search (official API): token cached, blocked tracks hidden, pic
   await assert.rejects(saveSoundCloudFromApi(alice.id, '../etc', false, fake));
   assert.equal((await api(A)('GET', '/api/soundcloud/search?q=')).status, 400);
 });
+
+test('mandatory channel subscription: API closed until subscribed, /api/me tells the app, re-check opens it', async () => {
+  const { Api } = await import('grammy');
+  const orig = (Api.prototype as any).getChatMember;
+  let status = 'left';
+  (Api.prototype as any).getChatMember = async (chat: string) => { assert.equal(chat, '@RubatoSy'); return { status }; };
+  process.env.FORCE_SUBSCRIPTION = '1';
+  try {
+    const me = (await api(A)('GET', '/api/me')).body;
+    assert.deepEqual(me.subscription, { required: true, subscribed: false, channel: '@RubatoSy', url: 'https://t.me/RubatoSy' });
+    const blocked = await api(A)('GET', '/api/library');
+    assert.equal(blocked.status, 403);
+    assert.equal(blocked.body.error, 'subscribe_required');
+    status = 'member';
+    assert.equal((await api(A)('POST', '/api/subscription', {})).body.subscribed, true);
+    assert.equal((await api(A)('GET', '/api/library')).status, 200);
+  } finally {
+    delete process.env.FORCE_SUBSCRIPTION;
+    (Api.prototype as any).getChatMember = orig;
+  }
+});
