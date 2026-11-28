@@ -48,5 +48,6 @@ input[type=range].slider::-moz-range-thumb { width: 14px; height: 14px; border: 
 .lyrics-mask { mask-image: linear-gradient(to bottom, transparent, #000 18%, #000 82%, transparent); -webkit-mask-image: linear-gradient(to bottom, transparent, #000 18%, #000 82%, transparent); }
 .fade-r { mask-image: linear-gradient(to right, #000 85%, transparent); -webkit-mask-image: linear-gradient(to right, #000 85%, transparent); }
 
+@keyframes bgbreath { 0% { transform: scale(1.03) translate3d(0,0,0); } 100% { transform: scale(1.1) translate3d(-1.5%,1%,0); } }
 @keyframes kenburns { 0% { transform: scale(1.5) translate3d(0,0,0); } 100% { transform: scale(1.65) translate3d(-4%,3%,0); } }
 @media (prefers-reduced-motion: reduce) { .animate-float, .animate-spin-slow { animation: none !important; } }

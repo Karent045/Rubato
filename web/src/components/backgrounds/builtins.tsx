@@ -176,25 +176,40 @@ export function StillBg() {
  */
 export function MediaBg({ kind, url, poster, paused, preview }: BgProps & { kind: 'video' | 'image'; url: string; poster?: string | null }) {
   const glow = useRef<HTMLDivElement>(null);
+  const beat = useRef<HTMLDivElement>(null);
   const vid = useRef<HTMLVideoElement | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => { setFailed(false); }, [url]);
+  // Keep the video playing. Some WebViews (Telegram Desktop/iOS) refuse the first autoplay attempt or pause
+  // the video on their own, so retry: when data arrives, on any tap/click/key, when the app is shown again,
+  // and every 2 s as a safety net. Never fights an intentional pause (paused prop / hidden tab).
   useEffect(() => {
     const v = vid.current; if (!v) return;
-    v.muted = true; v.volume = 0;
-    if (paused) v.pause(); else v.play().catch(() => {});
+    v.muted = true; v.defaultMuted = true; v.volume = 0; v.setAttribute('muted', ''); v.setAttribute('playsinline', '');
+    if (paused) { v.pause(); return; }
+    const tryPlay = () => { if (!document.hidden && v.paused) v.play().catch(() => {}); };
+    tryPlay();
+    const evs = ['loadeddata', 'canplay', 'pause', 'stalled'];
+    evs.forEach((e) => v.addEventListener(e, tryPlay));
+    const gest = ['pointerdown', 'touchstart', 'keydown'];
+    gest.forEach((e) => window.addEventListener(e, tryPlay, { capture: true, passive: true }));
+    const iv = setInterval(tryPlay, 2000);
+    return () => { evs.forEach((e) => v.removeEventListener(e, tryPlay)); gest.forEach((e) => window.removeEventListener(e, tryPlay, { capture: true } as any)); clearInterval(iv); };
   }, [paused, url, failed]);
   useEffect(() => {
     if (preview || paused) return;
     let raf = 0, last = 0, lv = 0;
+    // music pulse of the picture only on computers (mouse); phones get the cheap CSS breathing + glow
+    const desktop = matchMedia('(pointer: fine)').matches && !/iPhone|iPad|Android/i.test(navigator.userAgent);
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop);
-      if (now - last < 66 || document.hidden) return; last = now;           // ~15 fps is plenty for a glow
-      lv += (musicLevel() - lv) * 0.35;
+      if (now - last < (desktop ? 33 : 66) || document.hidden) return; last = now;
+      lv += (musicLevel() - lv) * 0.3;
       if (glow.current) glow.current.style.opacity = (0.2 + lv * 0.55).toFixed(2);
+      if (desktop && beat.current) beat.current.style.transform = `scale(${(1 + lv * 0.045).toFixed(4)})`;
     };
     raf = requestAnimationFrame(loop);
-    const vis = () => { const v = vid.current; if (!v) return; if (document.hidden) v.pause(); else if (!paused) v.play().catch(() => {}); };
+    const vis = () => { const v = vid.current; if (!v) return; if (document.hidden) v.pause(); else v.play().catch(() => {}); };
     document.addEventListener('visibilitychange', vis);
     return () => { cancelAnimationFrame(raf); document.removeEventListener('visibilitychange', vis); };
   }, [paused, preview]);
@@ -203,9 +218,13 @@ export function MediaBg({ kind, url, poster, paused, preview }: BgProps & { kind
   const showPoster = kind === 'image' || failed || (preview && !!poster);
   return (
     <div className="absolute inset-0 overflow-hidden bg-[#0a0507]">
-      {showPoster
-        ? (kind === 'image' || poster) && <img src={kind === 'image' ? url : poster!} alt="" className="absolute inset-0 h-full w-full object-cover" style={{ animation: paused || failed ? undefined : 'kenburns 50s ease-in-out infinite alternate' }} onError={() => setFailed(true)} />
-        : <video key={url} ref={vid} src={url} poster={poster ?? undefined} className="absolute inset-0 h-full w-full object-cover" muted loop playsInline autoPlay={!paused} preload="auto" disablePictureInPicture onError={onError} />}
+      <div ref={beat} className="absolute inset-0">
+        <div className="absolute inset-0" style={{ animation: paused || preview ? undefined : 'bgbreath 9s ease-in-out infinite alternate', transform: 'scale(1.03)' }}>
+          {showPoster
+            ? (kind === 'image' || poster) && <img src={kind === 'image' ? url : poster!} alt="" className="absolute inset-0 h-full w-full object-cover" onError={() => setFailed(true)} />
+            : <video key={url} ref={vid} src={url} poster={poster ?? undefined} className="absolute inset-0 h-full w-full object-cover" muted loop playsInline autoPlay={!paused} preload="auto" disablePictureInPicture onError={onError} />}
+        </div>
+      </div>
       <div className="absolute inset-0" style={{ background: 'linear-gradient(160deg, rgba(255,77,109,0.16), rgba(60,6,20,0.42))' }} />
       <div className="absolute inset-0" style={{ background: 'radial-gradient(120% 90% at 50% 40%, transparent 45%, rgba(10,5,7,0.72) 100%)' }} />
       {!preview && <div ref={glow} className="absolute inset-0" style={{ opacity: 0.2, background: 'radial-gradient(60% 40% at 50% 100%, rgba(255,77,109,0.35), transparent 70%)' }} />}
