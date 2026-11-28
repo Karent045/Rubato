@@ -33,7 +33,7 @@ export function TrackRow({ track, index, onPlay, playlistId, onRemoved, showInde
           <div className={clsx('truncate font-semibold', isCurrent ? 'text-ember-300' : 'text-snow')}>{track.title}</div>
           <div className="flex items-center gap-1.5 truncate text-sm text-fog">
             {track.visibility === 'private' && track.is_owner && <Lock className="h-3 w-3 shrink-0" />}
-            {track.kind === 'embed' && <span className="rounded bg-white/10 px-1.5 text-[10px] font-bold uppercase tracking-wide text-fog-300">TikTok</span>}
+            {track.kind === 'embed' && <span className="rounded bg-white/10 px-1.5 text-[10px] font-bold uppercase tracking-wide text-fog-300">{track.embed?.provider === 'soundcloud' ? 'SoundCloud' : 'TikTok'}</span>}
             <span className="truncate">{track.artist}</span>
             {meta && <span className="truncate text-fog-500">· {meta}</span>}
           </div>
@@ -49,7 +49,7 @@ export function TrackRow({ track, index, onPlay, playlistId, onRemoved, showInde
           <span className="hidden w-12 text-right text-sm tabular-nums text-fog-500 sm:block">{fmtTime(track.duration_ms)}</span>
         </>
       )}
-      {track.kind === 'embed' && <Bookmark className="h-4 w-4 text-fog-500" />}
+      {track.kind === 'embed' && track.embed?.provider !== 'soundcloud' && <Bookmark className="h-4 w-4 text-fog-500" />}
       <button onClick={() => open({ type: 'track-menu', track: { ...track, is_favorite: fav }, playlistId, entryId: track.entry_id, onRemoved })} className="btn-icon h-10 w-10" aria-label="Действия">
         <MoreHorizontal className="h-5 w-5" />
       </button>

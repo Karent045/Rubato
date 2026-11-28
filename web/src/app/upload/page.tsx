@@ -16,14 +16,14 @@ import type { Playlist, Track, Visibility } from '@/lib/types';
 const ACCEPT = 'audio/*,video/*,.mp3,.m4a,.aac,.wav,.flac,.ogg,.opus,.mp4,.mov,.webm,.mkv';
 
 export default function UploadPage() {
-  const [tab, setTab] = useState<'file' | 'tiktok'>('file');
+  const [tab, setTab] = useState<'file' | 'soundcloud' | 'tiktok'>('file');
   const { data: cfg } = useApi<{ bot_username: string; max_upload_mb: number; uploads_enabled: boolean }>('/api/config');
   return (
     <div className="mx-auto max-w-3xl">
-      <PageTitle title="Добавить музыку" subtitle="Аудио, ваше видео или ссылка TikTok" />
-      <div className="mb-5"><Segmented value={tab} onChange={setTab} options={[{ value: 'file', label: 'Файл или видео' }, { value: 'tiktok', label: 'Ссылка TikTok' }]} /></div>
+      <PageTitle title="Добавить музыку" subtitle="Аудио, ваше видео, ссылка SoundCloud или TikTok" />
+      <div className="mb-5"><Segmented value={tab} onChange={setTab} options={[{ value: 'file', label: 'Файл или видео' }, { value: 'soundcloud', label: 'SoundCloud' }, { value: 'tiktok', label: 'TikTok' }]} /></div>
       {cfg && !cfg.uploads_enabled && <div className="mb-4 rounded-2xl bg-ember/10 p-4 text-sm text-ember-200">Загрузка временно отключена администратором.</div>}
-      {tab === 'file' ? <FileUpload maxMb={cfg?.max_upload_mb ?? 100} /> : <TikTok onUseFile={() => setTab('file')} />}
+      {tab === 'file' ? <FileUpload maxMb={cfg?.max_upload_mb ?? 100} /> : tab === 'soundcloud' ? <SoundCloud /> : <TikTok onUseFile={() => setTab('file')} />}
       {cfg && (
         <a href={`https://t.me/${cfg.bot_username}`} target="_blank" rel="noopener noreferrer" className="glass mt-6 flex items-center gap-4 rounded-3xl p-4 hover:bg-white/[0.07]">
           <span className="grid h-11 w-11 place-items-center rounded-2xl bg-ember/15 text-ember"><Send className="h-5 w-5" /></span>
@@ -221,6 +221,64 @@ function TikTok({ onUseFile }: { onUseFile: () => void }) {
             {saved && <button onClick={() => usePlayer.setState({ embed: saved })} className="btn-primary"><Play className="h-4 w-4 fill-white" />Открыть плеер</button>}
             <button onClick={onUseFile} className="btn-ghost"><Film className="h-4 w-4" />Загрузить своё видео</button>
           </div>
+        </motion.div>
+      )}
+    </div>
+  );
+}
+
+interface ScResolve { ok: boolean; meta: { title: string; artist: string; thumbnail?: string; isPlaylist: boolean } | null; explanation?: string }
+
+function SoundCloud() {
+  const [url, setUrl] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [res, setRes] = useState<ScResolve | null>(null);
+  const [saved, setSaved] = useState<Track | null>(null);
+  const valid = /soundcloud\.com\/|snd\.sc\//i.test(url);
+  const check = async () => {
+    setBusy(true); setRes(null); setSaved(null);
+    try { setRes(await api<ScResolve>('/api/soundcloud/resolve', { body: { url: url.trim() } })); } catch (e) { toastError(e); } finally { setBusy(false); }
+  };
+  const save = async (play: boolean) => {
+    setBusy(true);
+    try {
+      const t = await api<Track>('/api/soundcloud/save', { body: { url: url.trim() } });
+      setSaved(t); invalidate('/api/library'); invalidate('/api/home'); haptic('success');
+      if (play) usePlayer.getState().playTracks([t], 0, { type: 'track', title: 'SoundCloud' }); else toast('Сохранено в библиотеку');
+    } catch (e) { toastError(e); } finally { setBusy(false); }
+  };
+  return (
+    <div className="space-y-4">
+      <div className="glass rounded-[28px] p-5 sm:p-6">
+        <Field label="Ссылка на трек или плей-лист SoundCloud">
+          <div className="flex gap-2">
+            <div className="relative flex-1"><LinkIcon className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-fog-500" /><input className="input pl-11" inputMode="url" placeholder="https://soundcloud.com/артист/трек" value={url} onChange={(e) => setUrl(e.target.value)} /></div>
+            <button disabled={busy || !valid} onClick={check} className="btn-primary h-12">{busy && !res ? <Spinner className="h-5 w-5 text-white" /> : 'Найти'}</button>
+          </div>
+        </Field>
+        <p className="mt-3 text-xs text-fog">Трек будет играть прямо в приложении — через официальный плеер SoundCloud, которым управляют наши кнопки. Файл не скачивается: так музыка остаётся легальной, а автор получает прослушивания.</p>
+      </div>
+      {res && (
+        <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="glass space-y-4 rounded-[28px] p-5 sm:p-6">
+          {res.meta ? (
+            <>
+              <div className="flex items-center gap-4">
+                <Cover src={res.meta.thumbnail} seed={url} className="h-20 w-20" rounded="rounded-2xl" />
+                <div className="min-w-0"><div className="line-clamp-2 font-semibold">{res.meta.title}</div><div className="text-sm text-fog">{res.meta.artist}{res.meta.isPlaylist ? ' · плей-лист' : ''}</div></div>
+              </div>
+              {saved ? (
+                <div className="flex flex-wrap gap-3">
+                  <button onClick={() => usePlayer.getState().playTracks([saved], 0, { type: 'track', title: 'SoundCloud' })} className="btn-primary"><Play className="h-4 w-4 fill-white" />Слушать</button>
+                  <Link href={`/track/${saved.id}`} className="btn-ghost">Открыть</Link>
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-3">
+                  <button disabled={busy} onClick={() => save(true)} className="btn-primary"><Play className="h-4 w-4 fill-white" />Сохранить и слушать</button>
+                  <button disabled={busy} onClick={() => save(false)} className="btn-ghost">Только сохранить</button>
+                </div>
+              )}
+            </>
+          ) : <div className="flex gap-3 text-sm"><AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-ember" /><p className="text-fog-300">{res.explanation}</p></div>}
         </motion.div>
       )}
     </div>

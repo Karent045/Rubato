@@ -501,3 +501,37 @@ test('robustness: a job whose source file vanished fails cleanly and the worker 
   const r = await upload(B, files.wav, 'audio/wav', { title: 'После сбоя' });
   assert.equal((await waitTrack(B, r.body.id)).status, 'ready');
 });
+
+test('soundcloud: link saved via official oEmbed, plays through embedded widget, dedup, shareable, playlist-able', async () => {
+  const { extractSoundCloudUrl, fetchSoundCloudMeta } = await import('../src/lib/soundcloud.js');
+  const { saveSoundCloudTrack } = await import('../src/routes/upload.js');
+  assert.equal(extractSoundCloudUrl('слушай https://soundcloud.com/artist/night-song!'), 'https://soundcloud.com/artist/night-song');
+  assert.equal(extractSoundCloudUrl('https://on.soundcloud.com/AbC123'), 'https://on.soundcloud.com/AbC123');
+  assert.equal(extractSoundCloudUrl('https://youtube.com/x'), undefined);
+  const png = fs.readFileSync(files.cover);
+  const fakeFetch = (async (url: string) => String(url).includes('oembed')
+    ? new Response(JSON.stringify({ title: 'Night Song by Some Artist', author_name: 'Some Artist', thumbnail_url: 'https://i1.sndcdn.com/artworks-abc-large.jpg',
+        html: '<iframe width="100%" height="400" src="https://w.soundcloud.com/player/?visual=true&amp;url=https%3A%2F%2Fapi.soundcloud.com%2Ftracks%2F42&amp;show_artwork=true"></iframe>' }), { status: 200 })
+    : new Response(png, { status: 200 })) as unknown as typeof fetch;
+  const m = await fetchSoundCloudMeta('https://soundcloud.com/some-artist/night-song', fakeFetch);
+  assert.equal(m.title, 'Night Song');
+  assert.equal(m.artist, 'Some Artist');
+  assert.match(m.widgetUrl, /^https:\/\/w\.soundcloud\.com\/player\/\?url=https%3A%2F%2Fapi\.soundcloud\.com%2Ftracks%2F42/);
+  const { q } = await import('../src/db/index.js');
+  const [bob] = await q(`SELECT id FROM users WHERE tg_id = 222`);
+  const t1 = await saveSoundCloudTrack(bob.id, 'https://soundcloud.com/some-artist/night-song', fakeFetch);
+  const t2 = await saveSoundCloudTrack(bob.id, 'https://soundcloud.com/some-artist/night-song', fakeFetch);
+  assert.equal(t1!.id, t2!.id, 'no duplicates');
+  const t = (await api(B)('GET', `/api/tracks/${t1!.id}`)).body;
+  assert.equal(t.kind, 'embed');
+  assert.equal(t.embed.provider, 'soundcloud');
+  assert.ok(t.cover_url, 'artwork saved');
+  assert.equal(t.stream_url, null, 'audio is never stored or served by us');
+  assert.ok(t.in_library);
+  // owner can share it and put it in playlists
+  assert.equal((await api(B)('PATCH', `/api/tracks/${t.id}`, { visibility: 'unlisted' })).status, 200);
+  const pl = await api(B)('POST', '/api/playlists', { title: 'SC микс', track_ids: [t.id] });
+  assert.equal(pl.body.tracks[0].id, t.id);
+  assert.equal((await api(A)('GET', `/api/tracks/${t.id}`)).body.embed.widget_url, t.embed.widget_url);
+  assert.equal((await api(A)('POST', '/api/soundcloud/save', { url: 'https://example.com/x' })).status, 400);
+});

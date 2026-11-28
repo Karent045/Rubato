@@ -15,6 +15,7 @@ import { enqueue } from '../jobs/queue.js';
 import { getSettings } from '../lib/settings.js';
 import { serializeTrack } from '../lib/serialize.js';
 import { fetchTikTokMeta, isTikTokUrl, TIKTOK_EXPLANATION } from '../lib/tiktok.js';
+import { fetchSoundCloudMeta, extractSoundCloudUrl } from '../lib/soundcloud.js';
 import { MOOD_IDS } from '../lib/moods.js';
 import type { TrackRow } from '../lib/access.js';
 import { logError } from '../lib/log.js';
@@ -155,6 +156,23 @@ export default async function uploadRoutes(app: FastifyInstance) {
     }
   });
 
+  // SoundCloud: preview a link (official oEmbed)
+  app.post('/api/soundcloud/resolve', { preHandler: requireUser, config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (req) => {
+    const { url } = z.object({ url: z.string().max(500) }).parse(req.body);
+    const link = extractSoundCloudUrl(url);
+    if (!link) throw badRequest('Это не ссылка на SoundCloud');
+    try { return { ok: true, meta: await fetchSoundCloudMeta(link) }; }
+    catch (e: any) { return { ok: false, meta: null, explanation: `Не удалось открыть трек: ${e.message}.` }; }
+  });
+  // SoundCloud: save to the library; it plays inside the app through the official SoundCloud widget
+  app.post('/api/soundcloud/save', { preHandler: requireUser }, async (req, reply) => {
+    const b = z.object({ url: z.string().max(500) }).parse(req.body);
+    const link = extractSoundCloudUrl(b.url);
+    if (!link) throw badRequest('Это не ссылка на SoundCloud');
+    reply.status(201);
+    return serializeTrack((await saveSoundCloudTrack(uid(req), link))!, uid(req));
+  });
+
   // Save a TikTok link as an embedded entry (played via TikTok's official player)
   app.post('/api/tiktok/save', { preHandler: requireUser }, async (req, reply) => {
     const b = z.object({ url: z.string().url().max(500), title: z.string().max(200).optional(), artist: z.string().max(200).optional() }).parse(req.body);
@@ -179,4 +197,26 @@ export default async function uploadRoutes(app: FastifyInstance) {
     reply.status(201);
     return serializeTrack((await one<TrackRow>('SELECT * FROM tracks WHERE id=$1', [id]))!, me);
   });
+}
+
+export async function saveSoundCloudTrack(ownerId: number, link: string, fetchImpl: typeof fetch = fetch) {
+  let meta;
+  try { meta = await fetchSoundCloudMeta(link, fetchImpl); } catch (e: any) { throw badRequest(`SoundCloud: ${e.message}`); }
+  const existing = await one<TrackRow>(`SELECT * FROM tracks WHERE owner_id=$1 AND source='soundcloud_embed' AND embed->>'widget_url' = $2 AND status <> 'removed'`, [ownerId, meta.widgetUrl]);
+  if (existing) return existing;
+  const id = newId();
+  let coverKey: string | null = null;
+  if (meta.thumbnail && /^https:\/\/([a-z0-9-]+\.)*sndcdn\.com\//.test(meta.thumbnail)) {
+    try {
+      const big = meta.thumbnail.replace(/-(large|t\d+x\d+)\./, '-t500x500.');
+      const r = await fetchImpl(big, { signal: AbortSignal.timeout(8000) });
+      if (r.ok) coverKey = (await saveImage(`covers/${id}.webp`, Buffer.from(await r.arrayBuffer()))).key;
+    } catch { /* cover is optional */ }
+  }
+  await q(`INSERT INTO tracks(id, owner_id, title, artist, cover_key, kind, source, source_url, embed, visibility, allow_save, status)
+    VALUES ($1,$2,$3,$4,$5,'embed','soundcloud_embed',$6,$7,'private',true,'ready')`,
+    [id, ownerId, meta.title.slice(0, 200), meta.artist.slice(0, 200), coverKey, meta.url,
+      { provider: 'soundcloud', widget_url: meta.widgetUrl, is_playlist: meta.isPlaylist }]);
+  await q('INSERT INTO library_items(user_id, track_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [ownerId, id]);
+  return one<TrackRow>('SELECT * FROM tracks WHERE id=$1', [id]);
 }

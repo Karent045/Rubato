@@ -12,6 +12,7 @@ import { initTelegram, backButton, inTelegram } from '@/lib/telegram';
 import { MiniPlayer } from './player/MiniPlayer';
 import { FullPlayer } from './player/FullPlayer';
 import { EmbedPlayer } from './player/EmbedPlayer';
+import { SoundCloudHost } from './player/SoundCloudHost';
 import { Sheets } from './Sheets';
 import { Toasts } from './Toasts';
 import { Cover, Spinner } from './ui';
@@ -142,7 +143,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     <>
       <Backdrop />
       <Sidebar />
-      <main className={clsx('min-h-dvh lg:pl-[248px]', hasTrack ? 'pb-[calc(var(--nav-h)+var(--mini-h)+var(--safe-bottom)+28px)] lg:pb-[calc(var(--player-h)+24px)]' : 'pb-[calc(var(--nav-h)+var(--safe-bottom)+20px)] lg:pb-10')}>
+      <main className={clsx('min-h-dvh lg:pl-[248px]', hasTrack ? 'pb-[calc(var(--nav-h)+var(--mini-h)+var(--safe-bottom)+var(--sc-h,0px)+28px)] lg:pb-[calc(var(--player-h)+var(--sc-h,0px)+24px)]' : 'pb-[calc(var(--nav-h)+var(--safe-bottom)+20px)] lg:pb-10')}>
         <div className="mx-auto w-full max-w-[1400px] px-4 pt-[calc(var(--content-top)+16px)] sm:px-6 lg:px-10 lg:pt-8">
           <Maintenance />
           {children}
@@ -152,6 +153,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <BottomNav />
       <FullPlayer />
       <EmbedPlayer />
+      <SoundCloudHost />
       <Sheets />
       <RoomSync />
       <Toasts />

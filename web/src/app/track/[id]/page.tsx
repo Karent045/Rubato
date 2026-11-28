@@ -24,7 +24,7 @@ export default function TrackPage({ params }: { params: Promise<{ id: string }> 
   if (error && !t) return <ErrorBox error={error} retry={reload} />;
   if (!t) return <PageLoader />;
   const play = () => {
-    if (t.kind === 'embed') return usePlayer.setState({ embed: t });
+    if (t.kind === 'embed' && t.embed?.provider !== 'soundcloud') return usePlayer.setState({ embed: t });
     if (isCurrent) return usePlayer.getState().toggle();
     usePlayer.getState().playTracks([t], 0, { type: 'track', id: t.id, title: t.title });
   };
@@ -39,7 +39,7 @@ export default function TrackPage({ params }: { params: Promise<{ id: string }> 
             <Cover src={t.cover_url} seed={t.id} className="relative aspect-square w-full shadow-glow-lg" rounded="rounded-[30px]" />
           </div>
           <div className="min-w-0 flex-1">
-            <div className="label">{t.kind === 'embed' ? 'Ссылка TikTok' : 'Композиция'} · {VIS_LABEL[t.visibility]}</div>
+            <div className="label">{t.kind === 'embed' ? (t.embed?.provider === 'soundcloud' ? 'SoundCloud' : 'Ссылка TikTok') : 'Композиция'} · {VIS_LABEL[t.visibility]}</div>
             <h1 className="mt-2 font-display text-3xl font-bold leading-tight sm:text-5xl">{t.title}</h1>
             <Link href={`/artist/${encodeURIComponent(t.artist)}`} className="mt-2 inline-block text-lg text-fog-300 hover:text-snow">{t.artist}</Link>
             <div className="mt-2 text-sm text-fog">
@@ -57,8 +57,8 @@ export default function TrackPage({ params }: { params: Promise<{ id: string }> 
             {t.status === 'failed' && <div className="mt-5 flex items-start gap-2 rounded-2xl bg-ember/10 px-4 py-3 text-left text-sm text-ember-200"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />{t.error ?? 'Ошибка обработки'}</div>}
             {t.status === 'ready' && (
               <div className="mt-6 flex flex-wrap items-center justify-center gap-3 sm:justify-start">
-                <button onClick={play} className="btn-primary h-12 px-7 text-base">{t.kind === 'embed' ? <><Bookmark className="h-5 w-5" />Открыть плеер TikTok</> : isCurrent && playing ? <><Pause className="h-5 w-5 fill-white" />Пауза</> : <><Play className="h-5 w-5 fill-white" />Слушать</>}</button>
-                {t.kind === 'audio' && <button onClick={() => toggleFavorite(t, (v) => set({ ...t, is_favorite: v }))} className={clsx('btn-icon glass h-12 w-12', t.is_favorite && 'text-ember')} aria-label="Любимое"><Heart className={clsx('h-5 w-5', t.is_favorite && 'fill-ember')} /></button>}
+                <button onClick={play} className="btn-primary h-12 px-7 text-base">{t.kind === 'embed' && t.embed?.provider !== 'soundcloud' ? <><Bookmark className="h-5 w-5" />Открыть плеер TikTok</> : isCurrent && playing ? <><Pause className="h-5 w-5 fill-white" />Пауза</> : <><Play className="h-5 w-5 fill-white" />Слушать</>}</button>
+                {(t.kind === 'audio' || t.embed?.provider === 'soundcloud') && <button onClick={() => toggleFavorite(t, (v) => set({ ...t, is_favorite: v }))} className={clsx('btn-icon glass h-12 w-12', t.is_favorite && 'text-ember')} aria-label="Любимое"><Heart className={clsx('h-5 w-5', t.is_favorite && 'fill-ember')} /></button>}
                 {!t.is_owner && t.can_save && !t.in_library && <button onClick={() => saveToLibrary(t, (v) => set({ ...t, in_library: v }))} className="btn-ghost h-12"><Library className="h-5 w-5" />В мою библиотеку</button>}
                 {t.share && <button onClick={() => open({ type: 'share', kind: 'track', title: t.title, subtitle: t.artist, links: t.share! })} className="btn-icon glass h-12 w-12" aria-label="Поделиться"><Share2 className="h-5 w-5" /></button>}
                 <button onClick={() => open({ type: 'track-menu', track: t, onRemoved: reload })} className="btn-icon glass h-12 w-12" aria-label="Ещё"><MoreHorizontal className="h-5 w-5" /></button>

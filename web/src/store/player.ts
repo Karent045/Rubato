@@ -24,7 +24,7 @@ interface PlayerState {
   extendWithRadio: () => Promise<boolean>; closeEmbed: () => void; seekHandler: ((ms: number) => void) | null;
 }
 
-const playable = (t: Track) => t.kind === 'audio' && t.status === 'ready' && !!t.stream_url;
+const playable = (t: Track) => t.status === 'ready' && ((t.kind === 'audio' && !!t.stream_url) || (t.kind === 'embed' && t.embed?.provider === 'soundcloud' && !!t.embed.widget_url));
 
 /** Smart shuffle: random order, avoids the same artist twice in a row where possible, keeps current track first. */
 export function smartShuffle(list: Track[], keepFirst?: Track): Track[] {
@@ -53,7 +53,7 @@ export const usePlayer = create<PlayerState>((set, get) => ({
 
   playTracks: (tracks, start = 0, ctx = null, startAtMs = 0) => {
     const picked = tracks[start];
-    if (picked && picked.kind === 'embed') { set({ embed: picked }); return; }
+    if (picked && picked.kind === 'embed' && picked.embed?.provider !== 'soundcloud') { set({ embed: picked }); return; }
     const list = tracks.filter(playable);
     if (!list.length) return;
     let first = picked && playable(picked) ? picked : list[0];

@@ -7,6 +7,7 @@
 import { usePlayer } from '@/store/player';
 import { api } from './api';
 import type { Track } from './types';
+import { isSoundCloud, scLoad, scPlay, scPause, scSeek, scVolume, scDeactivate, setCallbacks, useScHost } from './soundcloud';
 
 export const isIOS = () => typeof navigator !== 'undefined' && (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
 
@@ -24,6 +25,7 @@ class Engine {
   private lastPosPush = 0;
   private sleepFading = false;
   started = false;
+  mode: 'audio' | 'sc' = 'audio';
 
   init() {
     if (this.started || typeof window === 'undefined') return;
@@ -38,6 +40,14 @@ class Engine {
       this.els.push(a);
     }
     usePlayer.setState({ seekHandler: (ms) => this.seek(ms) });
+    setCallbacks({
+      onPlay: () => { if (this.mode !== 'sc') return; usePlayer.setState({ playing: true, buffering: false, error: null }); this.startPlayRecord(); this.updateMediaSessionState(); },
+      onPause: () => { if (this.mode !== 'sc') return; if (usePlayer.getState().playing) usePlayer.setState({ playing: false }); this.flush(); },
+      onFinish: () => { if (this.mode !== 'sc') return; if (this.play) this.play.completed = true; this.flush(); usePlayer.getState().next(true); },
+      onProgress: (ms) => { if (this.mode !== 'sc') return; if (this.play) this.play.pos = ms; const now = performance.now(); if (now - this.lastPosPush > 200) { this.lastPosPush = now; usePlayer.setState({ position: ms, buffering: false }); } },
+      onDuration: (ms) => { if (this.mode === 'sc') usePlayer.setState({ duration: ms }); },
+      onError: (msg) => { if (this.mode === 'sc') usePlayer.setState({ error: msg, playing: false, buffering: false }); },
+    });
     usePlayer.subscribe((s, prev) => this.onState(s, prev));
     this.flushTimer = window.setInterval(() => this.tick(), 1000);
     this.setupMediaSession();
@@ -62,8 +72,8 @@ class Engine {
     a.addEventListener('waiting', () => isCur() && usePlayer.setState({ buffering: true }));
     a.addEventListener('playing', () => { if (isCur()) { usePlayer.setState({ buffering: false, error: null }); this.startPlayRecord(); } });
     a.addEventListener('canplay', () => isCur() && usePlayer.setState({ buffering: false }));
-    a.addEventListener('pause', () => { if (isCur() && !a.ended && usePlayer.getState().playing && !this.fadingTo) { /* external pause (headphones, OS) */ usePlayer.setState({ playing: false }); } });
-    a.addEventListener('play', () => { if (isCur() && !usePlayer.getState().playing) usePlayer.setState({ playing: true }); });
+    a.addEventListener('pause', () => { if (this.mode === 'sc') return; if (isCur() && !a.ended && usePlayer.getState().playing && !this.fadingTo) { /* external pause (headphones, OS) */ usePlayer.setState({ playing: false }); } });
+    a.addEventListener('play', () => { if (this.mode === 'sc') return; if (isCur() && !usePlayer.getState().playing) usePlayer.setState({ playing: true }); });
     a.addEventListener('ended', () => {
       if (!isCur()) return;
       if (this.play) this.play.completed = true;
@@ -100,10 +110,11 @@ class Engine {
       }
     }
     if (s.playing !== p.playing) {
-      if (s.playing) { this.ensureCtx(); this.safePlay(this.el); } else { this.el.pause(); this.cancelFade(true); this.flush(); }
+      if (this.mode === 'sc') { if (s.playing) scPlay(); else { scPause(); this.flush(); } }
+      else if (s.playing) { this.ensureCtx(); this.safePlay(this.el); } else { this.el.pause(); this.cancelFade(true); this.flush(); }
       this.updateMediaSessionState();
     }
-    if (s.volume !== p.volume || s.muted !== p.muted) this.applyVolume();
+    if (s.volume !== p.volume || s.muted !== p.muted) { this.applyVolume(); if (this.mode === 'sc') scVolume(this.targetVolume()); }
     if (s.sleepAt !== p.sleepAt) this.sleepFading = false;
   }
 
@@ -113,6 +124,16 @@ class Engine {
     const a = this.el;
     (a as any)._retried = false;
     this.loadedId = t.id;
+    if (isSoundCloud(t)) {
+      this.mode = 'sc';
+      for (const e of this.els) e.pause();
+      usePlayer.setState({ duration: t.duration_ms || 0, position: 0, buffering: autoplay });
+      this.play = { id: null, trackId: t.id, listened: 0, lastTick: 0, pos: 0, completed: false };
+      scLoad(t.embed!.widget_url!, autoplay, this.targetVolume());
+      this.updateMediaSession(t);
+      return;
+    }
+    if (this.mode === 'sc') { this.mode = 'audio'; scDeactivate(); }
     if (!t.stream_url) return;
     a.src = t.stream_url;
     a.currentTime = 0;
@@ -136,6 +157,7 @@ class Engine {
   }
 
   seek(ms: number) {
+    if (this.mode === 'sc') { scSeek(ms); return; }
     const a = this.el;
     if (!a.src) return;
     this.cancelFade(true);
@@ -149,7 +171,7 @@ class Engine {
   /** Crossfade (not on iOS: Safari ignores element.volume). */
   private maybeCrossfade() {
     const s = usePlayer.getState();
-    if (!s.crossfade || isIOS() || this.fadingTo || !s.playing || s.repeat === 'one' || s.sleepEndOfTrack) return;
+    if (this.mode !== 'audio' || !s.crossfade || isIOS() || this.fadingTo || !s.playing || s.repeat === 'one' || s.sleepEndOfTrack) return;
     const a = this.el;
     if (!Number.isFinite(a.duration) || a.duration < s.crossfade * 2 + 2) return;
     const remaining = a.duration - a.currentTime;
@@ -217,13 +239,15 @@ class Engine {
   private tick() {
     const s = usePlayer.getState();
     const a = this.el;
-    if (this.play && s.playing && !a.paused) {
+    const actuallyPlaying = this.mode === 'sc' ? useScHost.getState().playing : !a.paused;
+    if (this.play && s.playing && actuallyPlaying) {
       this.play.listened += 1000;
-      this.play.pos = a.currentTime * 1000;
+      if (this.mode === 'audio') this.play.pos = a.currentTime * 1000;
       if (this.play.listened % 15000 === 0) this.flush();
     }
     // sleep timer
-    if (s.sleepAt && Date.now() >= s.sleepAt - 4000 && !this.sleepFading && s.playing) {
+    if (this.mode === 'sc' && s.sleepAt && Date.now() >= s.sleepAt && s.playing) { usePlayer.setState({ playing: false, sleepAt: null }); return; }
+    if (this.mode === 'audio' && s.sleepAt && Date.now() >= s.sleepAt - 4000 && !this.sleepFading && s.playing) {
       this.sleepFading = true;
       const start = a.volume; const t0 = Date.now();
       const iv = window.setInterval(() => {

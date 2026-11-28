@@ -13,6 +13,8 @@ import { Visualizer } from './Visualizer';
 import { TransportControls, VolumeControl } from './Controls';
 import { Lyrics } from './Lyrics';
 import { Queue, RadioBadge } from './Queue';
+import { SC_SLOT_ID, ScTapHint } from './SoundCloudHost';
+import { isSoundCloud } from '@/lib/soundcloud';
 import { toggleFavorite } from '@/lib/actions';
 import { backButton, haptic } from '@/lib/telegram';
 import { fmtTime } from '@/lib/format';
@@ -96,8 +98,18 @@ function FullPlayerInner() {
               </button>
             </div>
 
-            <Visualizer className="pointer-events-none mt-3 h-7 w-full opacity-60" bars={64} />
-            <div className="mt-1"><Waveform peaks={t.peaks} height={48} /></div>
+            {isSoundCloud(t) ? (
+              <>
+                <div id={SC_SLOT_ID} className="mt-3 h-[64px] w-full" />
+                <div className="mt-2"><Waveform peaks={null} height={28} /></div>
+                <ScTapHint />
+              </>
+            ) : (
+              <>
+                <Visualizer className="pointer-events-none mt-3 h-7 w-full opacity-60" bars={64} />
+                <div className="mt-1"><Waveform peaks={t.peaks} height={48} /></div>
+              </>
+            )}
             {error && <p className="mt-2 text-center text-sm text-ember-300">{error}</p>}
 
             <div className="mt-4"><TransportControls /></div>

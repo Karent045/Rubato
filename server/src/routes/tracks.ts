@@ -39,7 +39,7 @@ export default async function trackRoutes(app: FastifyInstance) {
       mood: z.enum(MOOD_IDS).nullable(), visibility: z.enum(['private', 'unlisted', 'public']), allow_save: z.boolean(),
       rights_note: z.string().max(500).nullable(),
     }).partial().parse(req.body);
-    if (t.kind === 'embed' && b.visibility && b.visibility !== 'private') throw badRequest('Ссылки TikTok остаются приватными закладками');
+    if (t.source === 'tiktok_embed' && b.visibility && b.visibility !== 'private') throw badRequest('Ссылки TikTok остаются приватными закладками');
     const sets: string[] = []; const vals: unknown[] = [id];
     for (const [k, v] of Object.entries(b)) { vals.push(v === '' ? null : v); sets.push(`${k}=$${vals.length}`); }
     if (sets.length) await q(`UPDATE tracks SET ${sets.join(', ')}, updated_at=now() WHERE id=$1`, vals);

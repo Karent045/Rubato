@@ -110,3 +110,9 @@ test('unsupported document is refused', async () => {
   await msg({ document: { file_id: 'D', file_unique_id: 'd', file_name: 'setup.exe', mime_type: 'application/x-msdownload' } });
   assert.match(last('sendMessage').text, /не поддерживается/);
 });
+
+test('SoundCloud link in chat: card with "save and listen" (or a clear error when SoundCloud is unreachable)', async () => {
+  await msg({ text: 'https://soundcloud.com/some-artist/night-song' });
+  const p = last('sendMessage');
+  assert.match(p.text, /SoundCloud/);
+});

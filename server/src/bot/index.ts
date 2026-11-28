@@ -9,9 +9,10 @@ import { config, shareLinks } from '../config.js';
 import { q, one } from '../db/index.js';
 import { upsertTgUser, createLoginToken } from '../routes/auth.js';
 import { resolveStartParam } from '../routes/social.js';
-import { createUploadedTrack, checkQuota } from '../routes/upload.js';
+import { createUploadedTrack, checkQuota, saveSoundCloudTrack } from '../routes/upload.js';
 import { getTrackFor, canSave, type TrackRow, type UserRow } from '../lib/access.js';
 import { extractTikTokUrl, fetchTikTokMeta, TIKTOK_EXPLANATION } from '../lib/tiktok.js';
+import { extractSoundCloudUrl, fetchSoundCloudMeta } from '../lib/soundcloud.js';
 import { newId, newToken } from '../lib/ids.js';
 import { openAppKeyboard, webAppUrl, canUseWebAppButtons } from '../lib/notify.js';
 import { displayName, coverUrl } from '../lib/serialize.js';
@@ -26,7 +27,8 @@ const esc = (s: string) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt
 
 interface Pending { kind: 'file'; fileId: string; fileName: string; size: number; source: 'telegram_audio' | 'telegram_video'; title?: string; artist?: string; at: number }
 interface PendingTT { kind: 'tiktok'; url: string; at: number }
-const pending = new Map<string, Pending | PendingTT>();
+interface PendingSC { kind: 'soundcloud'; url: string; at: number }
+const pending = new Map<string, Pending | PendingTT | PendingSC>();
 setInterval(() => { for (const [k, v] of pending) if (Date.now() - v.at > 30 * 60_000) pending.delete(k); }, 60_000).unref();
 
 async function userOf(ctx: Context): Promise<UserRow | null> {
@@ -93,6 +95,7 @@ const HELP = `🎧 <b>${config.APP_NAME}</b> — ваша музыкальная
 <b>Что я умею</b>
 • Пришлите аудиофайл (MP3, M4A, AAC, WAV, FLAC, OGG) — добавлю в библиотеку
 • Пришлите своё видео — извлеку звуковую дорожку
+• Пришлите ссылку SoundCloud — трек появится в библиотеке и будет играть прямо в приложении
 • Пришлите ссылку TikTok — покажу информацию и сохраню ссылку со встроенным плеером
 • Пришлите ссылку на трек или плей-лист платформы — открою его
 
@@ -310,11 +313,34 @@ export function createBot() {
     } catch (e: any) { await ctx.answerCallbackQuery({ text: `Не удалось: ${e.message}`, show_alert: true }); }
   });
 
+  bot.callbackQuery(/^sc:(.+)$/, async (ctx) => {
+    const p = pending.get(ctx.match[1]);
+    if (!p || p.kind !== 'soundcloud') return ctx.answerCallbackQuery({ text: 'Запрос устарел, пришлите ссылку ещё раз', show_alert: true });
+    const u = await userOf(ctx); if (!u) return;
+    try {
+      const t = await saveSoundCloudTrack(u.id, p.url);
+      pending.delete(ctx.match[1]);
+      await ctx.answerCallbackQuery('Сохранено');
+      await ctx.editMessageText(`✅ «${t!.title}» — ${t!.artist}\nв вашей библиотеке.`, { reply_markup: appBtn('▶️ Слушать', `/track/${t!.id}`).row().text('📁 В плей-лист', `addpl:${t!.id}`) }).catch(() => {});
+    } catch (e: any) { await ctx.answerCallbackQuery({ text: e.message ?? 'Ошибка', show_alert: true }); }
+  });
+
   bot.on('message:text', async (ctx) => {
     const u = await userOf(ctx); if (!u) return;
     const text = ctx.message.text;
     const param = findPlatformParam(text);
     if (param && (await handleStartParam(ctx, u, param))) return;
+    const sc = extractSoundCloudUrl(text);
+    if (sc) {
+      try {
+        const m = await fetchSoundCloudMeta(sc);
+        const key = newId(); pending.set(key, { kind: 'soundcloud', url: sc, at: Date.now() });
+        return ctx.reply(`☁️ <b>${esc(m.title)}</b>\n${esc(m.artist)}${m.isPlaylist ? '\n(плей-лист SoundCloud)' : ''}\n\nСохраню в вашу библиотеку — слушать можно прямо в приложении, через официальный плеер SoundCloud.`,
+          { parse_mode: 'HTML', reply_markup: new InlineKeyboard().text('🎧 Сохранить и слушать', `sc:${key}`) });
+      } catch (e: any) {
+        return ctx.reply(`☁️ Не удалось открыть ссылку SoundCloud: ${esc(e.message)}. Проверьте, что трек публичный.`, { parse_mode: 'HTML' });
+      }
+    }
     const tt = extractTikTokUrl(text);
     if (tt) {
       let head = '🎬 Ссылка TikTok';
