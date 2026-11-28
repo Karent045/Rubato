@@ -1,3 +1,6 @@
+import { soundCloudSearchEnabled, relatedSoundCloud, scIdFromWidget } from '../lib/soundcloud-api.js';
+import { saveSoundCloudFromApi } from './upload.js';
+import { catalogOwnerId } from '../lib/catalog.js';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { one, q } from '../db/index.js';
@@ -136,8 +139,31 @@ export default async function trackRoutes(app: FastifyInstance) {
       FROM ${TRACK_FROM}
       WHERE t.id <> $5 AND NOT (t.id = ANY($6::text[])) AND (t.kind='audio' OR t.source='soundcloud_embed') AND t.status='ready' AND ${VISIBLE_SQL('t', '$1')}
         AND (t.visibility = 'public' OR t.owner_id = $1 OR EXISTS (SELECT 1 FROM library_items l WHERE l.user_id=$1 AND l.track_id=t.id))
+        AND coalesce((t.embed->>'preview_only')::boolean, false) = false
       ORDER BY score DESC LIMIT $7`, [me, s.artist, s.mood, s.genre ?? '', s.id, ex, limit]);
-    return rows.map((r) => serializeTrack(r, me));
+    // after a SoundCloud track: start with what SoundCloud itself considers similar
+    let related: any[] = [];
+    const scId = s.source === 'soundcloud_embed' ? scIdFromWidget(s.embed?.widget_url) : null;
+    if (scId && soundCloudSearchEnabled()) {
+      try {
+        const owner = await catalogOwnerId();
+        const exSet = new Set(ex);
+        for (const r of (await relatedSoundCloud(scId, 20)).slice(0, 8)) {
+          const t = await saveSoundCloudFromApi(owner, String(r.id), false, fetch, r).catch(() => null);
+          if (t && t.id !== s.id && !exSet.has(t.id)) { related.push(t); exSet.add(t.id); }
+        }
+        if (related.length) related = await q(`SELECT ${TRACK_COLS} FROM ${TRACK_FROM} WHERE t.id = ANY($2::text[])`, [me, related.map((t) => t.id)])
+          .then((rs) => related.map((t) => rs.find((x: any) => x.id === t.id)).filter(Boolean));
+      } catch (e: any) { req.log.warn({ err: e.message }, 'soundcloud related failed'); }
+    }
+    const seen = new Set(related.map((t) => t.id));
+    // related and library picks interleaved: 2 similar from SoundCloud, then 1 from Rubato
+    const out: any[] = []; const rest = rows.filter((r: any) => !seen.has(r.id));
+    while ((related.length || rest.length) && out.length < limit) {
+      for (let i = 0; i < 2 && related.length; i++) out.push(related.shift());
+      if (rest.length) out.push(rest.shift());
+    }
+    return out.map((r) => serializeTrack(r, me));
   });
 }
 

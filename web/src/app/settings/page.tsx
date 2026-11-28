@@ -59,7 +59,7 @@ export default function SettingsPage() {
 
       <section className="glass rounded-[28px] px-5 py-2 sm:px-6">
         <h2 className="h-section py-3">Плеер</h2>
-        <Toggle checked={radio} onChange={(v) => usePlayer.getState().setRadio(v)} label="Радио после очереди" hint="Продолжать похожими треками из доступной библиотеки" />
+        <Toggle checked={radio} onChange={(v) => usePlayer.getState().setRadio(v)} label="Автовоспроизведение" hint="Когда трек или плей-лист закончится, дальше сами играют похожие треки" />
         <div className="py-3">
           <div className="flex justify-between"><span className="font-semibold">Кроссфейд</span><span className="text-sm text-fog">{crossfade ? `${crossfade} с` : 'выкл'}</span></div>
           {isIOS() ? <p className="mt-1 text-xs text-fog">Недоступно на iPhone/iPad из-за ограничений Safari.</p> :

@@ -84,4 +84,14 @@ export async function getSoundCloudTrack(id: string, fetchImpl: typeof fetch = f
   return get(`/tracks/${encodeURIComponent(id)}`, {}, fetchImpl);
 }
 
+/** Tracks SoundCloud considers similar (official /tracks/{id}/related). */
+export async function relatedSoundCloud(id: string, limit = 20, fetchImpl: typeof fetch = fetch): Promise<ScApiTrack[]> {
+  const j: any = await get(`/tracks/${encodeURIComponent(id)}/related`, { limit: String(limit), linked_partitioning: 'true' }, fetchImpl);
+  const list: ScApiTrack[] = Array.isArray(j) ? j : j.collection ?? [];
+  return list.filter((t) => t.access === 'playable' && t.embeddable_by !== 'none' && t.streamable !== false && t.duration > 60_000);
+}
+
+/** SoundCloud track id from a stored widget URL (…url=https://api.soundcloud.com/tracks/123…). */
+export const scIdFromWidget = (w?: string | null) => w?.match(/tracks(?:%2F|\/)(\d+)/)?.[1] ?? null;
+
 export const _resetTokenForTests = () => { token = null; pending = null; };
