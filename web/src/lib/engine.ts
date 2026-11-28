@@ -24,6 +24,8 @@ class Engine {
   private flushTimer: number | null = null;
   private lastPosPush = 0;
   private sleepFading = false;
+  private sleepIv: number | null = null;
+  private loadingAt = 0;
   started = false;
   mode: 'audio' | 'sc' = 'audio';
 
@@ -40,6 +42,8 @@ class Engine {
       this.els.push(a);
     }
     usePlayer.setState({ seekHandler: (ms) => this.seek(ms) });
+    this.applyVolume();          // the elements start at 1.0 — use the saved volume from the very first track
+    (window as any).__rubato = { engine: this, player: usePlayer };   // read-only diagnostics (support / automated checks)
     setCallbacks({
       onPlay: () => { if (this.mode !== 'sc') return; usePlayer.setState({ playing: true, buffering: false, error: null }); this.startPlayRecord(); this.updateMediaSessionState(); },
       onPause: () => { if (this.mode !== 'sc') return; if (usePlayer.getState().playing) usePlayer.setState({ playing: false }); this.flush(); },
@@ -70,9 +74,9 @@ class Engine {
     });
     a.addEventListener('durationchange', () => { if (isCur() && Number.isFinite(a.duration)) usePlayer.setState({ duration: a.duration * 1000 }); });
     a.addEventListener('waiting', () => isCur() && usePlayer.setState({ buffering: true }));
-    a.addEventListener('playing', () => { if (isCur()) { usePlayer.setState({ buffering: false, error: null }); this.startPlayRecord(); } });
+    a.addEventListener('playing', () => { if (isCur()) { (a as any)._retried = false; usePlayer.setState({ buffering: false, error: null }); this.startPlayRecord(); } });
     a.addEventListener('canplay', () => isCur() && usePlayer.setState({ buffering: false }));
-    a.addEventListener('pause', () => { if (this.mode === 'sc') return; if (isCur() && !a.ended && usePlayer.getState().playing && !this.fadingTo) { /* external pause (headphones, OS) */ usePlayer.setState({ playing: false }); } });
+    a.addEventListener('pause', () => { if (this.mode === 'sc' || performance.now() - this.loadingAt < 400) return; if (isCur() && !a.ended && usePlayer.getState().playing && !this.fadingTo) { /* external pause (headphones, OS) */ usePlayer.setState({ playing: false }); } });
     a.addEventListener('play', () => { if (this.mode === 'sc') return; if (isCur() && !usePlayer.getState().playing) usePlayer.setState({ playing: true }); });
     a.addEventListener('ended', () => {
       if (!isCur()) return;
@@ -83,20 +87,27 @@ class Engine {
     a.addEventListener('error', () => {
       if (!isCur() || !a.src) return;
       const code = a.error?.code;
-      usePlayer.setState({ buffering: false, playing: false, error: code === 4 ? 'Не удалось воспроизвести: файл недоступен или ссылка устарела' : 'Ошибка воспроизведения. Проверьте соединение.' });
-      // signed URL might have expired — refetch the track once and retry
       const t = usePlayer.getState().current();
+      const fail = () => usePlayer.setState({ buffering: false, playing: false, error: code === 4 ? 'Не удалось воспроизвести: файл недоступен или ссылка устарела' : 'Ошибка воспроизведения. Проверьте соединение.' });
+      // the signed link may have expired: quietly get a fresh one once. Resume only if the track
+      // is supposed to be playing — never start music the user has paused.
       if (t && !(a as any)._retried) {
         (a as any)._retried = true;
+        const at = usePlayer.getState().position / 1000;
         api<Track>(`/api/tracks/${t.id}`).then((fresh) => {
-          if (fresh.stream_url && usePlayer.getState().current()?.id === t.id) {
-            usePlayer.getState().patchTrack(t.id, fresh);
-            a.src = fresh.stream_url; a.currentTime = usePlayer.getState().position / 1000;
-            usePlayer.setState({ playing: true, error: null });
-            this.safePlay(a);
-          }
-        }).catch(() => {});
+          if (usePlayer.getState().current()?.id !== t.id) return;
+          if (!fresh.stream_url) return fail();
+          usePlayer.getState().patchTrack(t.id, fresh);
+          this.loadingAt = performance.now();
+          a.src = fresh.stream_url;
+          const seekTo = () => { try { a.currentTime = at; } catch { /* */ } a.removeEventListener('loadedmetadata', seekTo); };
+          a.addEventListener('loadedmetadata', seekTo);
+          usePlayer.setState({ error: null, buffering: usePlayer.getState().playing });
+          if (usePlayer.getState().playing) this.safePlay(a);
+        }).catch(fail);
+        return;
       }
+      fail();
     });
   }
 
@@ -111,11 +122,11 @@ class Engine {
     }
     if (s.playing !== p.playing) {
       if (this.mode === 'sc') { if (s.playing) scPlay(); else { scPause(); this.flush(); } }
-      else if (s.playing) { this.ensureCtx(); this.safePlay(this.el); } else { this.el.pause(); this.cancelFade(true); this.flush(); }
+      else if (s.playing) { this.ensureCtx(); this.resume(); } else { this.el.pause(); this.cancelFade(true); this.stopSleepFade(); this.flush(); }
       this.updateMediaSessionState();
     }
     if (s.volume !== p.volume || s.muted !== p.muted) { this.applyVolume(); if (this.mode === 'sc') scVolume(this.targetVolume()); }
-    if (s.sleepAt !== p.sleepAt) this.sleepFading = false;
+    if (s.sleepAt !== p.sleepAt) { this.stopSleepFade(); this.sleepFading = false; }
   }
 
   private load(t: Track, startAtMs: number, autoplay: boolean) {
@@ -127,14 +138,15 @@ class Engine {
     if (isSoundCloud(t)) {
       this.mode = 'sc';
       for (const e of this.els) e.pause();
-      usePlayer.setState({ duration: t.duration_ms || 0, position: 0, buffering: autoplay });
-      this.play = { id: null, trackId: t.id, listened: 0, lastTick: 0, pos: 0, completed: false };
-      scLoad(t.embed!.widget_url!, autoplay, this.targetVolume());
+      usePlayer.setState({ duration: t.duration_ms || 0, position: startAtMs, buffering: autoplay });
+      this.play = { id: null, trackId: t.id, listened: 0, lastTick: 0, pos: startAtMs, completed: false };
+      scLoad(t.embed!.widget_url!, autoplay, this.targetVolume(), startAtMs);
       this.updateMediaSession(t);
       return;
     }
     if (this.mode === 'sc') { this.mode = 'audio'; scDeactivate(); }
-    if (!t.stream_url) return;
+    if (!t.stream_url) { usePlayer.setState({ playing: false, buffering: false, error: 'Этот трек нельзя воспроизвести' }); return; }
+    this.loadingAt = performance.now();
     a.src = t.stream_url;
     a.currentTime = 0;
     if (startAtMs > 0) {
@@ -146,6 +158,24 @@ class Engine {
     this.play = { id: null, trackId: t.id, listened: 0, lastTick: 0, pos: startAtMs, completed: false };
     if (autoplay) { this.ensureCtx(); this.safePlay(a); }
     this.updateMediaSession(t);
+  }
+
+  /** Play after Pause. If the element is broken (error / expired link / no source), reload the track instead of failing again. */
+  private resume() {
+    const a = this.el; const t = usePlayer.getState().current();
+    if (!t) return;
+    if (a.error || !a.src || a.networkState === HTMLMediaElement.NETWORK_NO_SOURCE) {
+      const at = usePlayer.getState().position;
+      api<Track>(`/api/tracks/${t.id}`).then((fresh) => {
+        if (usePlayer.getState().current()?.id !== t.id || !usePlayer.getState().playing) return;
+        usePlayer.getState().patchTrack(t.id, fresh);
+        this.load({ ...t, ...fresh }, at, true);
+      }).catch(() => usePlayer.setState({ playing: false, error: 'Трек сейчас недоступен' }));
+      return;
+    }
+    usePlayer.setState({ error: null });
+    this.applyVolume();
+    this.safePlay(a);
   }
 
   private safePlay(a: HTMLAudioElement) {
@@ -252,13 +282,16 @@ class Engine {
     if (this.mode === 'audio' && s.sleepAt && Date.now() >= s.sleepAt - 4000 && !this.sleepFading && s.playing) {
       this.sleepFading = true;
       const start = a.volume; const t0 = Date.now();
-      const iv = window.setInterval(() => {
+      this.sleepIv = window.setInterval(() => {
         const k = Math.min(1, (Date.now() - t0) / 4000);
         a.volume = start * (1 - k);
-        if (k >= 1) { clearInterval(iv); usePlayer.setState({ playing: false, sleepAt: null }); this.applyVolume(); }
+        if (k >= 1) { this.stopSleepFade(); usePlayer.setState({ playing: false, sleepAt: null }); }
       }, 100);
     }
   }
+  /** Ends a sleep-timer fade and restores the user's volume (also when the timer is cancelled mid-fade). */
+  private stopSleepFade() { if (this.sleepIv) { clearInterval(this.sleepIv); this.sleepIv = null; this.applyVolume(); } }
+
   flush(beacon = false) {
     const p = this.play;
     if (!p || !p.id) return;

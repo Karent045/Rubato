@@ -62,7 +62,7 @@ export const usePlayer = create<PlayerState>((set, get) => ({
     const index = queue.indexOf(first);
     set((s) => ({ queue, original, index, context: ctx, playing: true, position: startAtMs, startAt: startAtMs, loadNonce: s.loadNonce + 1, error: null }));
   },
-  toggle: () => { const s = get(); if (s.index < 0) return; set({ playing: !s.playing }); },
+  toggle: () => { const s = get(); if (s.index < 0) return; set({ playing: !s.playing, error: null }); },
   setPlaying: (p) => set({ playing: p }),
 
   peekNext: () => {

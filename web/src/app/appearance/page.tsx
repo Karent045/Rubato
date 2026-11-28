@@ -38,9 +38,7 @@ export default function AppearancePage() {
             try { await api(`/api/me/backgrounds/${b.id}`, { method: 'DELETE' }); if (background === b.id) set({ background: 'ember' }); mutate('/api/me/backgrounds'); toast('Фон удалён'); } catch (e) { toastError(e); }
           }} />)}
         {BUILTIN.map((b) => (
-          <Tile key={b.id} active={background === b.id} onClick={() => pick(b.id)} title={b.title} hint={b.hint} reactive={b.reactive}>
-            {renderBackground(b.id, [], { preview: true, paused: !motionOn })}
-          </Tile>
+          <BuiltinTile key={b.id} id={b.id} motionOn={motionOn} active={background === b.id} onClick={() => pick(b.id)} title={b.title} hint={b.hint} reactive={b.reactive} />
         ))}
         {custom.filter((b) => !b.personal).map((b) => <CustomTile key={b.id} b={b} active={background === b.id} onClick={() => pick(b.id)} />)}
       </section>
@@ -117,4 +115,20 @@ function UploadOwn({ onDone }: { onDone: (id: string) => void }) {
       <input ref={input} type="file" accept="video/*,image/*" hidden onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
     </div>
   );
+}
+
+/** Only tiles on screen animate: 15 canvases running at once used to eat the CPU on phones. */
+function useOnScreen<T extends Element>() {
+  const ref = useRef<T>(null);
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    const io = new IntersectionObserver(([e]) => setOn(e.isIntersecting), { threshold: 0.15 });
+    if (ref.current) io.observe(ref.current);
+    return () => io.disconnect();
+  }, []);
+  return [ref, on] as const;
+}
+function BuiltinTile({ id, motionOn, ...tile }: { id: string; motionOn: boolean; active: boolean; onClick: () => void; title: string; hint: string; reactive?: boolean }) {
+  const [ref, on] = useOnScreen<HTMLDivElement>();
+  return <div ref={ref}><Tile {...tile}>{renderBackground(id, [], { preview: true, paused: !motionOn || !on })}</Tile></div>;
 }

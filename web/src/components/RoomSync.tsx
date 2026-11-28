@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef } from 'react';
 import { create } from 'zustand';
-import { api, getToken } from '@/lib/api';
+import { api, getToken, ApiError } from '@/lib/api';
 import { usePlayer } from '@/store/player';
 import { toast } from '@/store/ui';
 import type { Track } from '@/lib/types';
@@ -10,7 +10,11 @@ export interface RoomState {
   id: string; host_id: number; is_host: boolean; is_playing: boolean; position_ms: number; server_time: number;
   track: Track | null; members: { id: number; name: string; avatar_url: string | null }[]; share: { telegram: string; web: string; bot: string };
 }
-export const useRoom = create<{ room: RoomState | null; set: (r: RoomState | null) => void }>((set) => ({ room: null, set: (room) => set({ room }) }));
+export const useRoom = create<{ room: RoomState | null; set: (r: RoomState | null) => void }>((set) => ({
+  room: null,
+  // remembered across reloads / reopening the Mini App, so a participant rejoins automatically
+  set: (room) => { try { room ? localStorage.setItem('rb_room', room.id) : localStorage.removeItem('rb_room'); } catch { /* */ } set({ room }); },
+}));
 
 /**
  * Listening Together. Guests follow the host's track/position/pause via SSE;
@@ -21,6 +25,15 @@ export function RoomSync() {
   const roomId = room?.id; const isHost = room?.is_host;
   const lastPush = useRef('');
   const badTrack = useRef<string | null>(null);
+
+  // reconnect after a reload: rejoin the room this device was in (if it is still open)
+  useEffect(() => {
+    let saved: string | null = null; try { saved = localStorage.getItem('rb_room'); } catch { /* */ }
+    if (!saved || useRoom.getState().room) return;
+    api<RoomState>(`/api/rooms/${saved}/join`, { method: 'POST' })
+      .then((r) => { if (!useRoom.getState().room) { useRoom.getState().set(r); toast('Вы снова в совместном прослушивании', 'info'); } })
+      .catch(() => { try { localStorage.removeItem('rb_room'); } catch { /* */ } });
+  }, []);
 
   // subscribe to room events
   useEffect(() => {
@@ -36,18 +49,30 @@ export function RoomSync() {
     return () => { es.close(); clearInterval(hb); };
   }, [roomId]);
 
-  // host: push state changes
+  // host: push state changes — one request at a time, the latest state wins
   useEffect(() => {
     if (!roomId || !isHost) return;
+    let inFlight = false, queued = false;
     const push = (force = false) => {
       const s = usePlayer.getState(); const t = s.queue[s.index];
       const key = `${t?.id}|${s.playing}|${Math.round(s.position / 4000)}`;
       if (!force && key === lastPush.current) return;
-      if (t && t.id === badTrack.current) return; // already told the host this track can't be shared
-      lastPush.current = key;
+      if (t && t.id === badTrack.current) return;           // already explained for this track — no repeats
+      if (inFlight) { queued = true; return; }
+      inFlight = true; lastPush.current = key;
       api(`/api/rooms/${roomId}/state`, { body: { track_id: t?.id ?? null, position_ms: Math.round(s.position), is_playing: s.playing } })
         .then(() => { badTrack.current = null; })
-        .catch((e) => { badTrack.current = t?.id ?? null; toast(e.message, 'error'); });
+        .catch((e: ApiError) => {
+          if (e.status === 0) { lastPush.current = ''; return; }    // offline: retry on the next tick
+          badTrack.current = t?.id ?? null;
+          if (e.code === 'room_track_private' && t) {
+            toast(e.message, 'info', { label: 'Открыть доступ', onClick: async () => {
+              try { await api(`/api/tracks/${t.id}`, { method: 'PATCH', body: { visibility: 'unlisted' } }); usePlayer.getState().patchTrack(t.id, { visibility: 'unlisted' }); badTrack.current = null; toast('Трек доступен по ссылке — гости уже слушают'); push(true); }
+              catch (err) { toast((err as Error).message, 'error'); }
+            } });
+          } else toast(e.message, 'error');
+        })
+        .finally(() => { inFlight = false; if (queued) { queued = false; push(true); } });
     };
     const unsub = usePlayer.subscribe((s, p) => {
       if (s.index !== p.index || s.playing !== p.playing || s.loadNonce !== p.loadNonce || Math.abs(s.position - p.position) > 2500) push(true);
@@ -59,12 +84,30 @@ export function RoomSync() {
   return null;
 }
 
+// guest side: one notice per problem, no endless retries of a track this device can't play
+let lastTrackId: string | null = null;
+let failedTrackId: string | null = null;
 function follow(st: RoomState) {
   const p = usePlayer.getState();
   const cur = p.queue[p.index];
   const target = st.position_ms + (Date.now() - st.server_time) * (st.is_playing ? 1 : 0);
-  if (!st.track) { if (p.playing) p.setPlaying(false); return; }
-  if (cur?.id !== st.track.id) { p.playTracks([st.track], 0, { type: 'room', id: st.id, title: 'Слушаем вместе' }, target); if (!st.is_playing) setTimeout(() => usePlayer.getState().setPlaying(false), 50); return; }
-  if (Math.abs(p.position - target) > 2000) p.seek(target);
+  if (!st.track) {
+    if (lastTrackId) toast('Хозяин включил трек, который нельзя слушать вместе — ждём следующий', 'info');
+    lastTrackId = null;
+    if (p.playing && p.context?.type === 'room') p.setPlaying(false);
+    return;
+  }
+  lastTrackId = st.track.id;
+  if (cur?.id !== st.track.id) {
+    failedTrackId = null;
+    p.playTracks([st.track], 0, { type: 'room', id: st.id, title: 'Слушаем вместе' }, target);
+    if (!st.is_playing) setTimeout(() => usePlayer.getState().setPlaying(false), 50);
+    return;
+  }
+  if (p.error) {                       // this device can't play it (region, network…): tell once, then just wait
+    if (failedTrackId !== st.track.id) { failedTrackId = st.track.id; toast(`У вас не воспроизводится «${st.track.title}»: ${p.error}`, 'error'); }
+    return;
+  }
+  if (Math.abs(p.position - target) > 2500) p.seek(target);
   if (p.playing !== st.is_playing) p.setPlaying(st.is_playing);
 }

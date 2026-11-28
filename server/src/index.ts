@@ -7,6 +7,7 @@ import { migrate } from './db/migrate.js';
 import { pool } from './db/index.js';
 import { startWorker } from './jobs/worker.js';
 import { scheduleSoundCloudCuration } from './lib/sc-curate.js';
+import { reencodeLegacyBackgrounds } from './lib/backgrounds.js';
 import { createBot, setupBotProfile } from './bot/index.js';
 
 // Telegram allows only [A-Za-z0-9_-] in the webhook secret; hashing makes any configured value valid
@@ -28,7 +29,10 @@ async function main() {
 
   await app.listen({ port: config.PORT, host: config.HOST });
   const worker = config.WORKER_ENABLED ? startWorker(config.WORKER_CONCURRENCY, (m) => app.log.info(m)) : null;
-  if (config.WORKER_ENABLED && config.NODE_ENV !== 'test') scheduleSoundCloudCuration((m) => app.log.info(m));
+  if (config.WORKER_ENABLED && config.NODE_ENV !== 'test') {
+    scheduleSoundCloudCuration((m) => app.log.info(m));
+    setTimeout(() => reencodeLegacyBackgrounds((m) => app.log.info(m)).catch((e) => app.log.error(e)), 30_000).unref();
+  }
 
   if (bot) {
     await bot.init();

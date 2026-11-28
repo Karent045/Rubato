@@ -25,9 +25,9 @@ export async function verifyAdmin(token: string): Promise<string | null> {
 }
 
 /** Short-lived signed media URLs: <audio> and <img> cannot send Authorization headers. */
-export function signMedia(kind: 'a' | 'c' | 'p' | 'v', key: string, ttlSec = 6 * 3600) {
-  // round expiry to 10 minutes so URLs stay cacheable by the browser
-  const exp = Math.ceil((Date.now() / 1000 + ttlSec) / 600) * 600;
+export function signMedia(kind: 'a' | 'c' | 'p' | 'v', key: string, ttlSec = 6 * 3600, roundSec = 600) {
+  // round expiry so URLs stay identical (and cacheable) for a while: 10 min by default
+  const exp = Math.ceil((Date.now() / 1000 + ttlSec) / roundSec) * roundSec;
   const sig = crypto.createHmac('sha256', config.MEDIA_SECRET).update(`${kind}:${key}:${exp}`).digest('base64url').slice(0, 32);
   return { exp, sig };
 }

@@ -67,8 +67,8 @@ export default function HomePage() {
 
       {!!data.sc_top?.length && (
         <section>
-          <SectionHead title="Топ SoundCloud" action={<button onClick={() => usePlayer.getState().playTracks(data.sc_top!, 0, { type: 'home', title: 'Топ SoundCloud' })} className="chip"><Radio className="h-4 w-4" />Слушать</button>} />
-          <Shelf>{data.sc_top.map((t, i) => <TrackCard key={t.id} track={t} list={data.sc_top!} index={i} ctx={{ type: 'home', title: 'Топ SoundCloud' }} />)}</Shelf>
+          <SectionHead title="Популярное сейчас" action={<button onClick={() => usePlayer.getState().playTracks(data.sc_top!, 0, { type: 'home', title: 'Популярное сейчас' })} className="chip"><Radio className="h-4 w-4" />Слушать</button>} />
+          <Shelf>{data.sc_top.map((t, i) => <TrackCard key={t.id} track={t} list={data.sc_top!} index={i} ctx={{ type: 'home', title: 'Популярное сейчас' }} />)}</Shelf>
         </section>
       )}
 

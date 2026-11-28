@@ -1,6 +1,7 @@
 'use client';
 import { motion } from 'framer-motion';
-import { Lock, Pause, Play } from 'lucide-react';
+import { ListPlus, Lock, Pause, Play } from 'lucide-react';
+import { addToPlaylistQuick } from '@/lib/actions';
 import Link from 'next/link';
 import { Cover, EqBars } from './ui';
 import { usePlayer, type PlayContext } from '@/store/player';
@@ -17,7 +18,7 @@ export function TrackCard({ track, list, index, ctx, size = 'md' }: { track: Tra
   const toggle = usePlayer((s) => s.toggle);
   const w = size === 'lg' ? 'w-[150px] sm:w-[190px]' : 'w-[132px] sm:w-[164px]';
   return (
-    <motion.div whileHover={{ y: -4 }} transition={{ type: 'spring', stiffness: 300, damping: 22 }} className={clsx('group shrink-0 snap-start', w)}>
+    <motion.div whileHover={{ y: -4 }} transition={{ type: 'spring', stiffness: 300, damping: 22 }} className={clsx('group relative shrink-0 snap-start', w)}>
       <button className="relative block w-full text-left" onClick={() => (isCurrent ? toggle() : playTracks(list, index, ctx))} aria-label={`Воспроизвести ${track.title}`}>
         <Cover src={track.cover_url} seed={track.id} className="aspect-square w-full transition duration-300 group-hover:shadow-glow" rounded="rounded-[22px]" />
         <span className={clsx('absolute bottom-2.5 right-2.5 grid h-11 w-11 place-items-center rounded-full bg-ember text-white shadow-glow transition-all',
@@ -26,6 +27,12 @@ export function TrackCard({ track, list, index, ctx, size = 'md' }: { track: Tra
         </span>
         {isCurrent && <span className="absolute left-2.5 top-2.5 rounded-full bg-black/60 px-2 py-1 backdrop-blur"><EqBars playing={playing} /></span>}
       </button>
+      {track.can_save && (
+        <button onClick={() => addToPlaylistQuick([track])} aria-label={`Добавить «${track.title}» в плей-лист`}
+          className="absolute right-2 top-2 grid h-9 w-9 place-items-center rounded-full bg-black/55 text-white backdrop-blur transition hover:bg-ember sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100">
+          <ListPlus className="h-[18px] w-[18px]" />
+        </button>
+      )}
       <Link href={`/track/${track.id}`} className="mt-2.5 block truncate text-sm font-semibold hover:text-ember-300">{track.title}</Link>
       <Link href={`/artist/${encodeURIComponent(track.artist)}`} className="block truncate text-xs text-fog hover:text-snow">{track.artist}</Link>
     </motion.div>

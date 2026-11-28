@@ -40,3 +40,22 @@ export async function deleteTrack(t: Track) {
   usePlayer.getState().removeTrackEverywhere(t.id);
   invalidate('/api/'); toast('Композиция удалена');
 }
+
+/**
+ * "+ в плей-лист" from anywhere (search, home, lists). One playlist → added right away;
+ * several → compact picker; none → create one with this track. Never starts playback.
+ * The server ignores duplicates and says so.
+ */
+export async function addToPlaylistQuick(tracks: Track[]) {
+  const { useUI } = await import('@/store/ui');
+  try {
+    const r = await api<{ items: import('./types').Playlist[] }>('/api/playlists');
+    const mine = r.items.filter((p) => p.is_owner);
+    if (!mine.length) { useUI.getState().open({ type: 'playlist-form', addTracks: tracks.map((t) => t.id) }); return; }
+    if (mine.length > 1) { useUI.getState().open({ type: 'add-to-playlist', tracks }); return; }
+    const p = mine[0];
+    const res = await api<{ added: number }>(`/api/playlists/${p.id}/tracks`, { body: { track_ids: tracks.map((t) => t.id) } });
+    invalidate('/api/playlists'); invalidate('/api/home'); haptic(res.added ? 'success' : 'light');
+    toast(res.added ? `Добавлено в «${p.title}»` : `Уже есть в «${p.title}»`, res.added ? 'ok' : 'info');
+  } catch (e) { toastError(e); }
+}

@@ -3,7 +3,7 @@ export interface ShareLinks { telegram: string; bot: string; web: string }
 export interface Track {
   id: string; title: string; artist: string; album: string | null; genre: string | null; mood: string | null;
   duration_ms: number; format: string | null; size_bytes: number; bitrate: number | null;
-  kind: 'audio' | 'embed'; source: string; source_url: string | null; embed: { embed_url?: string; widget_url?: string; provider: string; author_url?: string; is_playlist?: boolean } | null;
+  kind: 'audio' | 'embed'; source: string; source_url: string | null; embed: { embed_url?: string; widget_url?: string; provider: string; author_url?: string; is_playlist?: boolean; preview_only?: boolean } | null;
   visibility: Visibility; allow_save: boolean; status: 'processing' | 'ready' | 'failed' | 'removed'; error: string | null;
   rights_confirmed: boolean; peaks: number[] | null; play_count: number; created_at: string;
   cover_url: string | null; stream_url: string | null; has_lyrics: boolean; has_synced_lyrics: boolean;

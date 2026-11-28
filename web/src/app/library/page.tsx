@@ -11,7 +11,7 @@ import type { Track } from '@/lib/types';
 
 const FILTERS = [
   { value: 'all', label: 'Все' }, { value: 'uploaded', label: 'Загруженные' }, { value: 'saved', label: 'Сохранённые' },
-  { value: 'tiktok', label: 'SoundCloud и TikTok' }, { value: 'processing', label: 'В обработке' },
+  { value: 'tiktok', label: 'По ссылкам' }, { value: 'processing', label: 'В обработке' },
 ] as const;
 const SORTS = [{ value: 'recent', label: 'Недавние' }, { value: 'title', label: 'Название' }, { value: 'artist', label: 'Исполнитель' }, { value: 'plays', label: 'Популярные' }] as const;
 

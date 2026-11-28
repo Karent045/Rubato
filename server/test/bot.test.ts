@@ -114,5 +114,6 @@ test('unsupported document is refused', async () => {
 test('SoundCloud link in chat: card with "save and listen" (or a clear error when SoundCloud is unreachable)', async () => {
   await msg({ text: 'https://soundcloud.com/some-artist/night-song' });
   const p = last('sendMessage');
-  assert.match(p.text, /SoundCloud/);
+  assert.match(p.text, /ссылк|медиатек/i);
+  assert.doesNotMatch(p.text, /SoundCloud/, 'the source is not advertised in chat');
 });

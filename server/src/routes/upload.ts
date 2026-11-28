@@ -171,7 +171,19 @@ export default async function uploadRoutes(app: FastifyInstance) {
   app.get('/api/soundcloud/search', { preHandler: requireUser, config: { rateLimit: { max: 40, timeWindow: '1 minute' } } }, async (req) => {
     const p = z.object({ q: z.string().trim().min(1).max(100), offset: z.coerce.number().int().min(0).max(1000).default(0) }).parse(req.query);
     if (!soundCloudSearchEnabled()) return { enabled: false, items: [] };
-    try { return { enabled: true, items: await searchSoundCloud(p.q, 20, p.offset) }; }
+    try {
+      const items = await searchSoundCloud(p.q, 20, p.offset);
+      // tracks already in Rubato: the app plays/adds them directly and hides duplicates of its own results
+      const ids = items.map((i) => i.sc_id), widgets = items.map((i) => i.widget_url);
+      const known = ids.length ? await q<{ id: string; external_id: string | null; w: string | null }>(`SELECT t.id, t.external_id, t.embed->>'widget_url' w FROM tracks t
+        WHERE t.source='soundcloud_embed' AND t.status <> 'removed' AND (t.visibility='public' OR t.owner_id=$1)
+          AND (t.external_id = ANY($2::text[]) OR t.embed->>'widget_url' = ANY($3::text[]))`, [uid(req), ids, widgets]) : [];
+      // the same song re-uploaded by several people shows once (the best-ranked upload)
+      const norm = (t: string) => t.toLowerCase().replace(/\s*[([](official|audio|video|lyrics|клип|премьера)[^)\]]*[)\]]/gi, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+      const seen = new Set<string>();
+      return { enabled: true, items: items.filter((i) => { const k = norm(i.title); if (!k || seen.has(k)) return false; seen.add(k); return true; })
+        .map((i) => ({ ...i, track_id: known.find((k) => k.external_id === i.sc_id || k.w === i.widget_url)?.id ?? null })) };
+    }
     catch (e: any) { req.log.warn({ err: e.message }, 'soundcloud search failed'); throw badRequest(e.message); }
   });
   // Play / save a track picked from SoundCloud search

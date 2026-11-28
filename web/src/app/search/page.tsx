@@ -65,8 +65,8 @@ export default function SearchPage() {
       ) : loading && !data ? <div className="mt-4"><RowsSkeleton /></div> : (
         <div className="mt-4 space-y-8">
           {nothing && scCount === 0 && <div className="mt-2"><Empty icon={<SearchIcon className="h-7 w-7" />} title="Ничего не найдено" text={`По запросу «${dq}» ничего нет. Проверьте написание или попробуйте короче.`} /></div>}
-          {!!data?.tracks.length && <section><SectionHead title="В Rubato" /><TrackPanel tracks={data.tracks} ctx={{ type: 'search', title: `Поиск: ${dq}` }} /></section>}
-          <SoundCloudResults q={dq} onCount={setScCount} />
+          {!!data?.tracks.length && <section><SectionHead title="Треки" /><TrackPanel tracks={data.tracks} ctx={{ type: 'search', title: `Поиск: ${dq}` }} /></section>}
+          <SoundCloudResults q={dq} onCount={setScCount} excludeIds={data?.tracks.map((t) => t.id)} excludeTitles={data?.tracks.map((t) => t.title)} title={data?.tracks.length ? 'Ещё треки' : 'Треки'} />
           {data && data.artists.length > 0 && (
             <section><SectionHead title="Исполнители" />
               <Shelf>{data.artists.map((a) => (

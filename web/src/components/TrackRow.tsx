@@ -1,12 +1,13 @@
 'use client';
 import { clsx } from 'clsx';
 import { motion } from 'framer-motion';
-import { AlertTriangle, Bookmark, Heart, Loader2, Lock, MoreHorizontal, Play } from 'lucide-react';
+import { AlertTriangle, Bookmark, Heart, ListPlus, Loader2, Lock, MoreHorizontal, Play } from 'lucide-react';
 import { Cover, EqBars } from './ui';
 import { fmtTime } from '@/lib/format';
 import { usePlayer } from '@/store/player';
 import { useUI } from '@/store/ui';
-import { toggleFavorite } from '@/lib/actions';
+import { addToPlaylistQuick, toggleFavorite } from '@/lib/actions';
+import { isSoundCloud } from '@/lib/soundcloud';
 import type { Track } from '@/lib/types';
 import { useState } from 'react';
 
@@ -33,7 +34,8 @@ export function TrackRow({ track, index, onPlay, playlistId, onRemoved, showInde
           <div className={clsx('truncate font-semibold', isCurrent ? 'text-ember-300' : 'text-snow')}>{track.title}</div>
           <div className="flex items-center gap-1.5 truncate text-sm text-fog">
             {track.visibility === 'private' && track.is_owner && <Lock className="h-3 w-3 shrink-0" />}
-            {track.kind === 'embed' && <span className="rounded bg-white/10 px-1.5 text-[10px] font-bold uppercase tracking-wide text-fog-300">{track.embed?.provider === 'soundcloud' ? 'SoundCloud' : 'TikTok'}</span>}
+            {track.kind === 'embed' && !isSoundCloud(track) && <span className="rounded bg-white/10 px-1.5 text-[10px] font-bold uppercase tracking-wide text-fog-300">TikTok</span>}
+            {track.embed?.preview_only && <span className="rounded bg-white/10 px-1.5 text-[10px] font-bold uppercase text-fog-300" title="Правообладатель открыл только отрывок">30 сек</span>}
             <span className="truncate">{track.artist}</span>
             {meta && <span className="truncate text-fog-500">· {meta}</span>}
           </div>
@@ -41,12 +43,17 @@ export function TrackRow({ track, index, onPlay, playlistId, onRemoved, showInde
       </button>
       {track.status === 'processing' && <span className="flex items-center gap-1.5 text-xs text-fog"><Loader2 className="h-4 w-4 animate-spin text-ember" /><span className="hidden sm:inline">Обработка</span></span>}
       {track.status === 'failed' && <span className="flex items-center gap-1 text-xs text-ember-300" title={track.error ?? ''}><AlertTriangle className="h-4 w-4" /><span className="hidden sm:inline">Ошибка</span></span>}
-      {track.status === 'ready' && track.kind === 'audio' && (
+      {track.status === 'ready' && (track.kind === 'audio' || isSoundCloud(track)) && (
         <>
+          {track.can_save && !playlistId && (
+            <button onClick={() => addToPlaylistQuick([track])} className="btn-icon h-10 w-10 text-fog sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100" aria-label="Добавить в плей-лист">
+              <ListPlus className="h-[19px] w-[19px]" />
+            </button>
+          )}
           <button onClick={() => toggleFavorite({ ...track, is_favorite: fav }, setFav)} className={clsx('btn-icon h-10 w-10', fav ? 'text-ember' : 'opacity-0 group-hover:opacity-100 max-sm:hidden')} aria-label="Любимое">
             <Heart className={clsx('h-[18px] w-[18px]', fav && 'fill-ember')} />
           </button>
-          <span className="hidden w-12 text-right text-sm tabular-nums text-fog-500 sm:block">{fmtTime(track.duration_ms)}</span>
+          <span className="hidden w-12 text-right text-sm tabular-nums text-fog-500 sm:block">{track.duration_ms ? fmtTime(track.duration_ms) : ''}</span>
         </>
       )}
       {track.kind === 'embed' && track.embed?.provider !== 'soundcloud' && <Bookmark className="h-4 w-4 text-fog-500" />}

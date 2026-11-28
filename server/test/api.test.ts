@@ -635,3 +635,28 @@ test('tiktok: sound name → SoundCloud query (no video is ever stored)', async 
   assert.equal(tiktokSoundQuery({ ...base, title: '#fyp 🔥', musicTitle: undefined }), null);
   assert.equal((await api(A)('POST', '/api/tiktok/sound', { url: 'https://example.com/x' })).status, 400);
 });
+
+test('listening together: catalogue/link tracks are shareable; a private upload pauses the room once with a clear code', async () => {
+  const { q } = await import('../src/db/index.js');
+  const [alice] = await q(`SELECT id FROM users WHERE tg_id = 111`);
+  const room = (await api(A)('POST', '/api/rooms')).body;
+  await api(B)('POST', `/api/rooms/${room.id}/join`);
+  const [sc] = await q(`SELECT id FROM tracks WHERE source='soundcloud_embed' AND status='ready' AND (visibility='public' OR owner_id=$1) LIMIT 1`, [alice.id]);
+  assert.ok(sc, 'a SoundCloud-backed track exists from earlier tests');
+  assert.equal((await api(A)('POST', `/api/rooms/${room.id}/state`, { track_id: sc.id, position_ms: 30000, is_playing: true })).status, 200);
+  const guest = (await api(B)('GET', `/api/rooms/${room.id}`)).body;
+  assert.equal(guest.track.id, sc.id, 'guest receives the catalogue track');
+  assert.ok(guest.track.embed.widget_url);
+  assert.ok(guest.position_ms >= 30000);
+  // a private upload of the host
+  const [priv] = await q(`SELECT id FROM tracks WHERE owner_id=$1 AND kind='audio' AND status='ready' AND visibility='private' LIMIT 1`, [alice.id]);
+  if (priv) {
+    const r = await api(A)('POST', `/api/rooms/${room.id}/state`, { track_id: priv.id, position_ms: 0, is_playing: true });
+    assert.equal(r.status, 400);
+    assert.equal(r.body.error, 'room_track_private');
+    const g2 = (await api(B)('GET', `/api/rooms/${room.id}`)).body;
+    assert.equal(g2.track, null, 'guests are paused instead of playing the previous track out of sync');
+    assert.equal(g2.is_playing, false);
+  }
+  await api(A)('POST', `/api/rooms/${room.id}/leave`);
+});

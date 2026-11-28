@@ -53,7 +53,7 @@ export function SoundCloudHost() {
 export function ScTapHint() {
   const needsTap = useScHost((s) => s.needsTap);
   if (!needsTap) return null;
-  return <p className="mt-2 text-center text-xs text-ember-200">Нажмите ▶ в плеере SoundCloud, чтобы начать — так требует ваш браузер</p>;
+  return <p className="mt-2 text-center text-xs text-ember-200">Нажмите ▶ в появившемся плеере, чтобы начать — так требует ваш браузер</p>;
 }
 
 /** Place in the full player: an empty slot for the widget only while a tap is needed, otherwise nothing. */

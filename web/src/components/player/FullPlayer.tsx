@@ -107,7 +107,8 @@ function FullPlayerInner() {
                 <ScSlot />
                 <div className="mt-2"><Waveform peaks={null} height={36} /></div>
                 <ScTapHint />
-                {t.source_url && <a href={t.source_url} target="_blank" rel="noopener noreferrer" className="mt-1 block text-center text-[11px] text-fog-500 hover:text-fog">Звук: SoundCloud · оригинал ↗</a>}
+                {/* the only credit kept on purpose: SoundCloud's API terms require crediting the source with a link to the original */}
+                {t.source_url && <a href={t.source_url} target="_blank" rel="noopener noreferrer" className="mt-1 block text-center text-[10px] text-fog-500/70 hover:text-fog">SoundCloud ↗</a>}
               </>
             ) : (
               <>

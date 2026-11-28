@@ -4,8 +4,10 @@ import type { PlaylistRow, TrackRow, UserRow } from './access.js';
 
 const base = () => config.PUBLIC_API_URL || '';
 
-export function mediaUrl(kind: 'a' | 'c', key: string) {
-  const { exp, sig } = signMedia(kind, key);
+export function mediaUrl(kind: 'a' | 'c', key: string, stable = false) {
+  // stable: the same URL for a whole day (2–3 days validity). Used for background videos, so the
+  // <video> isn't reloaded from scratch every time the list is fetched again.
+  const { exp, sig } = stable ? signMedia(kind, key, 2 * 86400, 86400) : signMedia(kind, key);
   return `${base()}/api/media/${kind}/${encodeURIComponent(key)}?exp=${exp}&sig=${sig}`;
 }
 export const coverUrl = (key: string | null | undefined) => (key ? mediaUrl('c', key) : null);

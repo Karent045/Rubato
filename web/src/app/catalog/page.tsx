@@ -38,9 +38,9 @@ function CatalogInner() {
         <Segmented value={sort} onChange={setSort} options={[{ value: 'popular', label: 'Популярное' }, { value: 'new', label: 'Новое' }, { value: 'random', label: 'Случайное' }]} />
       </div>
       {error && !data ? <ErrorBox error={error} retry={reload} /> : !data ? <RowsSkeleton /> : !data.items.length ? (
-        <Empty icon={<Radio className="h-7 w-7" />} title="Здесь пока пусто" text={genre || mood || dq ? 'Попробуйте другой фильтр.' : 'Пришлите боту ссылку на трек SoundCloud — он появится здесь у всех.'} />
+        <Empty icon={<Radio className="h-7 w-7" />} title="Здесь пока пусто" text={genre || mood || dq ? 'Попробуйте другой фильтр.' : 'Пришлите боту ссылку на трек — он появится здесь у всех.'} />
       ) : <><PlayBar tracks={data.items} ctx={ctx} /><TrackPanel tracks={data.items} ctx={ctx} /></>}
-      <p className="mt-6 text-xs text-fog-500">Свободная музыка распространяется по лицензиям Creative Commons — автор и лицензия указаны на странице трека. Треки от слушателей играют через официальные плееры SoundCloud и TikTok. Скрыть свои ссылки из каталога можно в Настройках → Приватность.</p>
+      <p className="mt-6 text-xs text-fog-500">Свободная музыка распространяется по лицензиям Creative Commons — автор и лицензия указаны на странице трека. Скрыть свои ссылки из каталога можно в Настройках → Приватность.</p>
     </div>
   );
 }

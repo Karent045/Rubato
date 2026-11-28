@@ -19,14 +19,19 @@ interface UI {
   open: (s: Sheet) => void; close: () => void;
 }
 let n = 0;
+const timers = new Map<number, ReturnType<typeof setTimeout>>();
 export const useUI = create<UI>((set, get) => ({
   toasts: [], sheet: null,
   toast: (text, kind = 'ok', action) => {
+    const ms = action ? 12000 : kind === 'error' ? 5000 : 3000;
+    // the same message already on screen: don't stack a copy, just keep the existing one a bit longer
+    const same = get().toasts.find((t) => t.text === text && t.kind === kind);
+    if (same) { clearTimeout(timers.get(same.id)); timers.set(same.id, setTimeout(() => get().dismiss(same.id), ms)); return; }
     const id = ++n;
     set({ toasts: [...get().toasts.slice(-2), { id, text, kind, action }] });
-    setTimeout(() => get().dismiss(id), kind === 'error' ? 5000 : 3000);
+    timers.set(id, setTimeout(() => get().dismiss(id), ms));
   },
-  dismiss: (id) => set({ toasts: get().toasts.filter((t) => t.id !== id) }),
+  dismiss: (id) => { clearTimeout(timers.get(id)); timers.delete(id); set({ toasts: get().toasts.filter((t) => t.id !== id) }); },
   open: (sheet) => set({ sheet }), close: () => set({ sheet: null }),
 }));
 export const toast = (t: string, k?: Toast['kind'], a?: Toast['action']) => useUI.getState().toast(t, k, a);

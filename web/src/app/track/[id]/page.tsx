@@ -39,7 +39,7 @@ export default function TrackPage({ params }: { params: Promise<{ id: string }> 
             <Cover src={t.cover_url} seed={t.id} className="relative aspect-square w-full shadow-glow-lg" rounded="rounded-[30px]" />
           </div>
           <div className="min-w-0 flex-1">
-            <div className="label">{t.kind === 'embed' ? (t.embed?.provider === 'soundcloud' ? 'SoundCloud' : 'Ссылка TikTok') : 'Композиция'} · {VIS_LABEL[t.visibility]}</div>
+            <div className="label">{t.kind === 'embed' && t.embed?.provider !== 'soundcloud' ? 'Ссылка TikTok' : 'Композиция'} · {VIS_LABEL[t.visibility]}</div>
             <h1 className="mt-2 font-display text-3xl font-bold leading-tight sm:text-5xl">{t.title}</h1>
             <Link href={`/artist/${encodeURIComponent(t.artist)}`} className="mt-2 inline-block text-lg text-fog-300 hover:text-snow">{t.artist}</Link>
             <div className="mt-2 text-sm text-fog">

@@ -1,3 +1,4 @@
+import { HttpError } from '../lib/errors.js';
 import { EventEmitter } from 'node:events';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -19,6 +20,16 @@ import { shareLinks } from '../config.js';
 const bus = new EventEmitter();
 bus.setMaxListeners(1000);
 
+/**
+ * What every guest can actually play: catalogue/link tracks (the embedded player streams public content)
+ * and uploaded audio the owner made public or available by link. A private upload stays private.
+ */
+function shareable(t: any) {
+  if (!t || t.status !== 'ready') return false;
+  if (t.kind === 'embed') return t.embed?.provider === 'soundcloud' && !!t.embed?.widget_url;
+  return t.kind === 'audio' && t.visibility !== 'private';
+}
+
 async function roomState(id: string, viewer: number) {
   const r = await one('SELECT * FROM rooms WHERE id=$1 AND closed_at IS NULL', [id]);
   if (!r) throw notFound('Комната закрыта или не существует');
@@ -28,7 +39,7 @@ async function roomState(id: string, viewer: number) {
   return {
     id: r.id, host_id: r.host_id, is_host: r.host_id === viewer, is_playing: r.is_playing,
     position_ms: r.position_ms + elapsed, server_time: Date.now(),
-    track: t && t.status === 'ready' && t.visibility !== 'private' ? serializeTrack(t, viewer) : null,
+    track: shareable(t) ? serializeTrack(t, viewer) : null,
     members: members.map((u) => ({ id: u.id, name: displayName(u), avatar_url: avatarUrl(u) })),
     share: shareLinks('room', r.id),
   };
@@ -78,7 +89,13 @@ export default async function roomRoutes(app: FastifyInstance) {
     if (r.host_id !== uid(req)) throw forbidden('Управлять воспроизведением может только хозяин комнаты');
     if (b.track_id) {
       const t = await getTrackFor(b.track_id, uid(req));
-      if (t.visibility === 'private' || t.kind !== 'audio') throw badRequest('В совместном прослушивании доступны только публичные треки или треки по ссылке — сделайте трек доступным по ссылке.');
+      if (!shareable(t)) {
+        // guests must not keep playing the previous track out of sync: pause the room until a shareable track is on
+        await q('UPDATE rooms SET track_id=NULL, position_ms=0, is_playing=false, state_at=now() WHERE id=$1', [id]);
+        bus.emit(id, 'state');
+        const own = t.kind === 'audio' && t.visibility === 'private' && t.owner_id === uid(req);
+        throw new HttpError(400, own ? 'Это ваш приватный трек — гости его не услышат. Откройте доступ по ссылке, чтобы слушать вместе.' : 'Этот трек нельзя слушать вместе — включите другой.', own ? 'room_track_private' : 'room_track_unsupported');
+      }
     }
     await q('UPDATE rooms SET track_id=$2, position_ms=$3, is_playing=$4, state_at=now() WHERE id=$1', [id, b.track_id, b.position_ms, b.is_playing]);
     bus.emit(id, 'state');

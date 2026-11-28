@@ -98,7 +98,7 @@ const HELP = `🎧 <b>${config.APP_NAME}</b> — ваша музыкальная
 • Пришлите аудиофайл (MP3, M4A, AAC, WAV, FLAC, OGG) — добавлю в библиотеку
 • Пришлите своё видео — извлеку звуковую дорожку
 • Пришлите ссылку SoundCloud — трек появится в библиотеке и будет играть прямо в приложении
-• Пришлите ссылку TikTok — найду этот звук на SoundCloud и добавлю его в плеер
+• Пришлите ссылку TikTok — найду этот звук и добавлю его в плеер
 • Пришлите ссылку на трек или плей-лист платформы — открою его
 
 <b>Команды</b>
@@ -371,10 +371,10 @@ export function createBot() {
       try {
         const m = await fetchSoundCloudMeta(sc);
         const key = newId(); pending.set(key, { kind: 'soundcloud', url: sc, at: Date.now() });
-        return ctx.reply(`☁️ <b>${esc(m.title)}</b>\n${esc(m.artist)}${m.isPlaylist ? '\n(плей-лист SoundCloud)' : ''}\n\nСохраню в вашу библиотеку — слушать можно прямо в приложении, через официальный плеер SoundCloud.`,
+        return ctx.reply(`🎵 <b>${esc(m.title)}</b>\n${esc(m.artist)}${m.isPlaylist ? '\n(плей-лист)' : ''}\n\nСохраню в вашу медиатеку — слушать можно прямо в приложении.`,
           { parse_mode: 'HTML', reply_markup: new InlineKeyboard().text('🎧 Сохранить и слушать', `sc:${key}`) });
       } catch (e: any) {
-        return ctx.reply(`☁️ Не удалось открыть ссылку SoundCloud: ${esc(e.message)}. Проверьте, что трек публичный.`, { parse_mode: 'HTML' });
+        return ctx.reply(`🎵 Не удалось открыть ссылку: ${esc(e.message)}. Проверьте, что трек публичный.`, { parse_mode: 'HTML' });
       }
     }
     const tt = extractTikTokUrl(text);
@@ -388,7 +388,7 @@ export function createBot() {
       if (!found.length) {
         return ctx.reply(`${head}
 
-Не нашёл этот звук на SoundCloud 😕
+Не нашёл этот звук 😕
 Попробуйте поиск в приложении по названию песни. Если это ваше собственное видео — пришлите сам файл, я достану из него звук.`,
           { parse_mode: 'HTML', reply_markup: appBtn('🔎 Искать в приложении', `/search?q=${encodeURIComponent(query ?? '')}`) });
       }
@@ -397,7 +397,7 @@ export function createBot() {
       kb.add(...(appBtn('🔎 Другие варианты', `/search?q=${encodeURIComponent(query!)}`).inline_keyboard[0]));
       return ctx.reply(`${head}
 
-Нашёл на SoundCloud — выберите трек, и он появится у вас в медиатеке и в плеере:`, { parse_mode: 'HTML', reply_markup: kb });
+Нашёл — выберите трек, и он появится у вас в медиатеке и в плеере:`, { parse_mode: 'HTML', reply_markup: kb });
     }
     if (text.startsWith('/')) return ctx.reply('Неизвестная команда. /help — список команд.');
     await ctx.reply('Пришлите аудиофайл, видео, ссылку TikTok или ссылку на трек — или откройте приложение.', { reply_markup: appBtn('🎧 Открыть', '/') });
