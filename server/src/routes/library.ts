@@ -46,8 +46,16 @@ export default async function libraryRoutes(app: FastifyInstance) {
     const me = uid(req);
     const rows = await q(`SELECT ${TRACK_COLS}, pl.started_at AS played_at, pl.listened_ms, pl.completed, pl.id AS play_id FROM plays pl
       JOIN ${TRACK_FROM} ON t.id = pl.track_id WHERE pl.user_id = $1 AND ${VISIBLE_SQL('t', '$1')}
-      ORDER BY pl.started_at DESC LIMIT $2`, [me, limit]);
-    return { items: rows.map((r: any) => ({ ...serializeTrack(r, me), played_at: r.played_at, listened_ms: r.listened_ms, completed: r.completed, play_id: r.play_id })) };
+      ORDER BY pl.started_at DESC LIMIT $2`, [me, Math.min(1200, limit * 4)]);
+    // the same track played several times in a row is shown once, with a counter ("×3")
+    const items: any[] = [];
+    for (const r of rows as any[]) {
+      const last = items[items.length - 1];
+      if (last && last.id === r.id) { last.play_times++; continue; }
+      if (items.length >= limit) break;
+      items.push({ ...serializeTrack(r, me), played_at: r.played_at, listened_ms: r.listened_ms, completed: r.completed, play_id: r.play_id, play_times: 1 });
+    }
+    return { items };
   });
   app.delete('/api/history', { preHandler: requireUser }, async (req) => {
     await q('DELETE FROM plays WHERE user_id=$1', [uid(req)]);

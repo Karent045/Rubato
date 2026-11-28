@@ -1,14 +1,15 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Check, Music2, Play, Sparkles } from 'lucide-react';
+import { Check, Loader2, Music2, Play, Trash2, Upload } from 'lucide-react';
 import { clsx } from 'clsx';
 import { useTheme } from '@/store/theme';
 import { usePlayer } from '@/store/player';
 import { BUILTIN, renderBackground, useCustomBackgrounds, type CustomBg } from '@/components/backgrounds/registry';
 import { PageTitle, Toggle } from '@/components/ui';
 import { haptic } from '@/lib/telegram';
-import { useApi } from '@/lib/api';
+import { useApi, uploadWithProgress, api, mutate } from '@/lib/api';
+import { toast, toastError } from '@/store/ui';
 import type { Track } from '@/lib/types';
 
 export default function AppearancePage() {
@@ -16,6 +17,8 @@ export default function AppearancePage() {
   const custom = useCustomBackgrounds();
   const playing = usePlayer((s) => s.playing);
   const pick = (id: string) => { set({ background: id }); haptic('select'); };
+  // own videos are often bright: add some dimming so text stays readable (can be changed below)
+  const pickOwn = (id: string) => { set({ background: id, ...(dim < 0.4 ? { dim: 0.45 } : {}) }); haptic('select'); };
   const { data: lib } = useApi<{ items: Track[] }>(!playing ? '/api/library?limit=30' : null);
   const tryMusic = () => { const t = lib?.items.filter((x) => x.stream_url); if (t?.length) usePlayer.getState().playTracks(t, 0, { type: 'library', title: 'Моя музыка' }); };
   return (
@@ -27,17 +30,20 @@ export default function AppearancePage() {
           <span><b>Включите музыку</b><span className="block text-fog">Фоны с пометкой «реагирует» двигаются в такт</span></span>
         </button>
       )}
+      <UploadOwn onDone={(id) => pickOwn(id)} />
       <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4">
+        {custom.filter((b) => b.personal).map((b) => <CustomTile key={b.id} b={b} active={background === b.id} onClick={() => pickOwn(b.id)}
+          onDelete={async () => {
+            if (!confirm(`Удалить фон «${b.title}»?`)) return;
+            try { await api(`/api/me/backgrounds/${b.id}`, { method: 'DELETE' }); if (background === b.id) set({ background: 'ember' }); mutate('/api/me/backgrounds'); toast('Фон удалён'); } catch (e) { toastError(e); }
+          }} />)}
         {BUILTIN.map((b) => (
           <Tile key={b.id} active={background === b.id} onClick={() => pick(b.id)} title={b.title} hint={b.hint} reactive={b.reactive}>
             {renderBackground(b.id, [], { preview: true, paused: !motionOn })}
           </Tile>
         ))}
-        {custom.map((b) => <CustomTile key={b.id} b={b} active={background === b.id} onClick={() => pick(b.id)} />)}
+        {custom.filter((b) => !b.personal).map((b) => <CustomTile key={b.id} b={b} active={background === b.id} onClick={() => pick(b.id)} />)}
       </section>
-      {custom.length === 0 && (
-        <p className="mt-4 flex items-start gap-2 text-sm text-fog"><Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-ember" />Свои видео-фоны и картинки добавляет администратор в разделе «Фоны» админ-панели — они сразу появятся здесь.</p>
-      )}
       <section className="glass mt-6 rounded-[28px] px-5 py-3 sm:px-6">
         <div className="py-3">
           <div className="flex justify-between"><span className="font-semibold">Затемнение фона</span><span className="text-sm tabular-nums text-fog">{Math.round(dim * 100)}%</span></div>
@@ -70,7 +76,7 @@ function Tile({ active, onClick, title, hint, reactive, children }: { active: bo
 }
 
 /** Video tiles show the poster and play only while visible on screen. */
-function CustomTile({ b, active, onClick }: { b: CustomBg; active: boolean; onClick: () => void }) {
+function CustomTile({ b, active, onClick, onDelete }: { b: CustomBg; active: boolean; onClick: () => void; onDelete?: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
   useEffect(() => {
@@ -79,10 +85,36 @@ function CustomTile({ b, active, onClick }: { b: CustomBg; active: boolean; onCl
     return () => io.disconnect();
   }, []);
   return (
-    <div ref={ref}>
-      <Tile active={active} onClick={onClick} title={b.title} hint={b.kind === 'video' ? 'Видео-фон' : 'Картинка'}>
+    <div ref={ref} className="relative">
+      <Tile active={active} onClick={onClick} title={b.title} hint={b.personal ? 'Ваш фон · видите только вы' : b.kind === 'video' ? 'Видео-фон' : 'Картинка'}>
         {renderBackground(b.id, [b], { preview: true, paused: !visible })}
       </Tile>
+      {onDelete && <button onClick={onDelete} className="absolute left-3 top-3 grid h-8 w-8 place-items-center rounded-full bg-black/60 text-white backdrop-blur hover:bg-black/80" aria-label="Удалить фон"><Trash2 className="h-4 w-4" /></button>}
+    </div>
+  );
+}
+
+/** Upload your own video or picture as a background. Sound is removed on the server; only you see it. */
+function UploadOwn({ onDone }: { onDone: (id: string) => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [progress, setProgress] = useState<number | null>(null);
+  const upload = async (f: File) => {
+    if (f.size > 60 * 1024 * 1024) { toast('Файл больше 60 МБ'); return; }
+    const fd = new FormData(); fd.append('file', f);
+    setProgress(0);
+    try {
+      const b = await uploadWithProgress<CustomBg>('/api/me/backgrounds', fd, (p) => setProgress(p)).promise;
+      mutate('/api/me/backgrounds'); onDone(b.id); haptic('success'); toast('Фон добавлен и включён');
+    } catch (e) { toastError(e); } finally { setProgress(null); if (input.current) input.current.value = ''; }
+  };
+  return (
+    <div className="mb-5">
+      <button onClick={() => input.current?.click()} disabled={progress !== null} className="glass flex w-full items-center gap-3 rounded-2xl p-3 text-left text-sm hover:bg-white/[0.07]">
+        <span className="grid h-10 w-10 place-items-center rounded-xl bg-ember/15 text-ember">{progress !== null ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}</span>
+        <span className="min-w-0 flex-1"><b>{progress === null ? 'Загрузить свой фон' : progress < 1 ? `Загрузка… ${Math.round(progress * 100)}%` : 'Обрабатываем видео…'}</b>
+          <span className="block text-fog">Видео или картинка из галереи. Звук убираем, видео — до 30 секунд. Видите только вы</span></span>
+      </button>
+      <input ref={input} type="file" accept="video/*,image/*" hidden onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
     </div>
   );
 }

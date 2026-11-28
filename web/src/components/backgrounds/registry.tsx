@@ -24,7 +24,7 @@ export const BUILTIN: BgDef[] = [
   { id: 'still', title: 'Тихий', hint: 'Без анимации, бережёт батарею', Component: StillBg },
 ];
 
-export interface CustomBg { id: string; title: string; kind: 'video' | 'image'; url: string; poster?: string | null }
+export interface CustomBg { id: string; title: string; kind: 'video' | 'image'; url: string; poster?: string | null; personal?: boolean }
 
 /**
  * Custom backgrounds come from two places:
@@ -33,9 +33,10 @@ export interface CustomBg { id: string; title: string; kind: 'video' | 'image'; 
  */
 export function useCustomBackgrounds(): CustomBg[] {
   const { data: fromApi } = useApi<CustomBg[]>('/api/backgrounds');
+  const { data: mine } = useApi<CustomBg[]>('/api/me/backgrounds');
   const { data: fromFiles } = useApi<CustomBg[]>('/backgrounds/manifest.json');
   const files = (Array.isArray(fromFiles) ? fromFiles : []).map((b) => ({ ...b, id: `file:${b.id}`, url: `/backgrounds/${b.url}`, poster: b.poster ? `/backgrounds/${b.poster}` : null }));
-  return [...files, ...(fromApi ?? [])];
+  return [...(Array.isArray(mine) ? mine : []), ...files, ...(fromApi ?? [])];
 }
 
 export function renderBackground(id: string, custom: CustomBg[], props: BgProps) {

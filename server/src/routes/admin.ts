@@ -23,6 +23,7 @@ import { curateSoundCloud } from '../lib/sc-curate.js';
 import { soundCloudSearchEnabled } from '../lib/soundcloud-api.js';
 import { transcodeBackground } from '../lib/ffmpeg.js';
 import { newId } from '../lib/ids.js';
+import { saveBackground, deleteBackground } from '../lib/backgrounds.js';
 
 const audit = (req: FastifyRequest, action: string, target?: string, details?: unknown) =>
   q('INSERT INTO admin_audit(admin, action, target, details) VALUES ($1,$2,$3,$4)', [req.admin, action, target ?? null, details ?? null]);
@@ -227,7 +228,7 @@ export default async function adminRoutes(app: FastifyInstance) {
     });
 
     // ---------- Animated backgrounds ----------
-    r.get('/api/admin/backgrounds', async () => (await q('SELECT * FROM backgrounds ORDER BY sort, created_at')).map((b) => ({ ...b, size_bytes: Number(b.size_bytes), url: mediaUrl('c', b.file_key), poster: coverUrl(b.poster_key) })));
+    r.get('/api/admin/backgrounds', async () => (await q('SELECT * FROM backgrounds WHERE owner_id IS NULL ORDER BY sort, created_at')).map((b) => ({ ...b, size_bytes: Number(b.size_bytes), url: mediaUrl('c', b.file_key), poster: coverUrl(b.poster_key) })));
     r.post('/api/admin/backgrounds', async (req) => {
       let title = 'Фон'; let buf: Buffer | null = null;
       for await (const part of req.parts({ limits: { fileSize: 80 * 1024 * 1024 } })) {
@@ -235,41 +236,19 @@ export default async function adminRoutes(app: FastifyInstance) {
         else if (part.fieldname === 'title') title = String(part.value).slice(0, 60) || title;
       }
       if (!buf) throw badRequest('Файл не передан');
-      const ft = await fileTypeFromBuffer(buf);
-      if (!ft) throw badRequest('Неизвестный формат файла');
-      const id = newId();
-      if (ft.mime.startsWith('image/') && ft.mime !== 'image/gif') {
-        const out = await sharp(buf, { limitInputPixels: 60_000_000 }).rotate().resize(2400, 2400, { fit: 'inside', withoutEnlargement: true }).webp({ quality: 85 }).toBuffer();
-        const poster = await sharp(out).resize(480, 480, { fit: 'cover' }).webp({ quality: 75 }).toBuffer();
-        await storage.putBuffer(`backgrounds/${id}.webp`, out, 'image/webp');
-        await storage.putBuffer(`backgrounds/${id}-poster.webp`, poster, 'image/webp');
-        await q('INSERT INTO backgrounds(id, title, kind, file_key, poster_key, size_bytes) VALUES ($1,$2,$3,$4,$5,$6)', [id, title, 'image', `backgrounds/${id}.webp`, `backgrounds/${id}-poster.webp`, out.length]);
-      } else if (ft.mime.startsWith('video/') || ft.mime === 'image/gif' || ft.mime === 'application/x-matroska') {
-        const dir = path.join(config.TMP_DIR, `bg-${id}`); await fsp.mkdir(dir, { recursive: true });
-        try {
-          await fsp.writeFile(path.join(dir, 'in'), buf);
-          await transcodeBackground(path.join(dir, 'in'), path.join(dir, 'out.mp4'), path.join(dir, 'poster.png'));
-          const poster = await sharp(await fsp.readFile(path.join(dir, 'poster.png'))).resize(480, 480, { fit: 'cover' }).webp({ quality: 75 }).toBuffer();
-          await storage.put(`backgrounds/${id}.mp4`, path.join(dir, 'out.mp4'), 'video/mp4');
-          await storage.putBuffer(`backgrounds/${id}-poster.webp`, poster, 'image/webp');
-          const size = (await fsp.stat(path.join(dir, 'out.mp4'))).size;
-          await q('INSERT INTO backgrounds(id, title, kind, file_key, poster_key, size_bytes) VALUES ($1,$2,$3,$4,$5,$6)', [id, title, 'video', `backgrounds/${id}.mp4`, `backgrounds/${id}-poster.webp`, size]);
-        } catch (e: any) { throw badRequest(`Не удалось обработать видео: ${e.message}`); }
-        finally { await fsp.rm(dir, { recursive: true, force: true }); }
-      } else throw badRequest('Поддерживаются видео (MP4, MOV, WEBM), GIF и изображения (JPG, PNG, WebP)');
+      const id = await saveBackground(buf, title, null);
       await audit(req, 'background_add', id, { title });
       return { ok: true, id };
     });
     r.patch('/api/admin/backgrounds/:id', async (req) => {
       const b = z.object({ title: z.string().min(1).max(60), enabled: z.boolean(), sort: z.number().int() }).partial().parse(req.body);
       const { id } = req.params as { id: string };
-      for (const [k, v] of Object.entries(b)) await q(`UPDATE backgrounds SET ${k}=$2 WHERE id=$1`, [id, v]);
+      for (const [k, v] of Object.entries(b)) await q(`UPDATE backgrounds SET ${k}=$2 WHERE id=$1 AND owner_id IS NULL`, [id, v]);
       return { ok: true };
     });
     r.delete('/api/admin/backgrounds/:id', async (req) => {
       const { id } = req.params as { id: string };
-      const b = await one('DELETE FROM backgrounds WHERE id=$1 RETURNING *', [id]);
-      if (b) { await storage.delete(b.file_key).catch(() => {}); if (b.poster_key) await storage.delete(b.poster_key).catch(() => {}); }
+      await deleteBackground(id, null);
       await audit(req, 'background_delete', id);
       return { ok: true };
     });

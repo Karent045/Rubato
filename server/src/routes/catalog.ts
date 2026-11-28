@@ -5,6 +5,11 @@ import { requireUser, uid } from '../lib/auth.js';
 import { serializeTrack, mediaUrl, coverUrl } from '../lib/serialize.js';
 import { TRACK_COLS, TRACK_FROM } from '../lib/track-query.js';
 import { MOOD_IDS } from '../lib/moods.js';
+import { serializeBg, saveBackground, deleteBackground } from '../lib/backgrounds.js';
+import { one } from '../db/index.js';
+import { badRequest, notFound } from '../lib/errors.js';
+
+const MAX_PERSONAL_BGS = 5;
 import { JAMENDO_GENRES } from '../lib/catalog.js';
 
 export default async function catalogRoutes(app: FastifyInstance) {
@@ -39,7 +44,28 @@ export default async function catalogRoutes(app: FastifyInstance) {
 
   // Custom animated backgrounds uploaded by admins (built-in ones live in the web app)
   app.get('/api/backgrounds', async () => {
-    const rows = await q('SELECT * FROM backgrounds WHERE enabled ORDER BY sort, created_at');
-    return rows.map((b) => ({ id: `custom:${b.id}`, title: b.title, kind: b.kind, url: mediaUrl('c', b.file_key), poster: coverUrl(b.poster_key) }));
+    const rows = await q('SELECT * FROM backgrounds WHERE enabled AND owner_id IS NULL ORDER BY sort, created_at');
+    return rows.map(serializeBg);
+  });
+
+  // Personal backgrounds: your own video or picture, visible only to you (sound is removed)
+  app.get('/api/me/backgrounds', { preHandler: requireUser }, async (req) =>
+    (await q('SELECT * FROM backgrounds WHERE owner_id=$1 ORDER BY created_at DESC', [uid(req)])).map(serializeBg));
+  app.post('/api/me/backgrounds', { preHandler: requireUser, config: { rateLimit: { max: 6, timeWindow: '10 minutes' } } }, async (req) => {
+    const me = uid(req);
+    const n = await one<{ n: number }>('SELECT count(*)::int n FROM backgrounds WHERE owner_id=$1', [me]);
+    if ((n?.n ?? 0) >= MAX_PERSONAL_BGS) throw badRequest(`Можно хранить до ${MAX_PERSONAL_BGS} своих фонов — удалите один из старых`);
+    let buf: Buffer | null = null; let title = 'Мой фон';
+    for await (const part of req.parts({ limits: { fileSize: 60 * 1024 * 1024, files: 1 } })) {
+      if (part.type === 'file') { buf = await part.toBuffer(); if (part.file.truncated) throw badRequest('Файл больше 60 МБ'); title = (part.filename || title).replace(/\.[^.]+$/, '').slice(0, 40) || title; }
+    }
+    if (!buf) throw badRequest('Файл не передан');
+    const id = await saveBackground(buf, title, me);
+    return serializeBg(await one('SELECT * FROM backgrounds WHERE id=$1', [id]));
+  });
+  app.delete('/api/me/backgrounds/:id', { preHandler: requireUser }, async (req) => {
+    const id = String((req.params as any).id).replace(/^custom:/, '');
+    if (!(await deleteBackground(id, uid(req)))) throw notFound('Фон не найден');
+    return { ok: true };
   });
 }
