@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useTheme, loadLocalTheme } from '@/store/theme';
+import { usePlayer } from '@/store/player';
 import { renderBackground, useCustomBackgrounds } from './registry';
 
 const NOISE = `url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='120' height='120'><filter id='n'><feTurbulence baseFrequency='.9'/></filter><rect width='120' height='120' filter='url(%23n)'/></svg>")`;
@@ -19,7 +20,8 @@ export function Background() {
     setReduced(m.matches); const f = () => setReduced(m.matches); m.addEventListener('change', f);
     return () => m.removeEventListener('change', f);
   }, []);
-  const paused = !motionOn || reduced;
+  const covered = usePlayer((s) => s.full); // fully hidden behind the full-screen player
+  const paused = !motionOn || reduced || covered;
   return (
     <div className="pointer-events-none fixed inset-0 -z-10 overflow-hidden bg-[#0a0507]" aria-hidden>
       <AnimatePresence initial={false}>

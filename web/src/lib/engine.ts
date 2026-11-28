@@ -7,7 +7,7 @@
 import { usePlayer } from '@/store/player';
 import { api } from './api';
 import type { Track } from './types';
-import { isSoundCloud, scLoad, scPlay, scPause, scSeek, scVolume, scDeactivate, setCallbacks, useScHost } from './soundcloud';
+import { isSoundCloud, scLoad, scPlay, scPause, scSeek, scVolume, scDeactivate, setCallbacks, useScHost, scPosition } from './soundcloud';
 
 export const isIOS = () => typeof navigator !== 'undefined' && (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
 
@@ -240,6 +240,7 @@ class Engine {
     const s = usePlayer.getState();
     const a = this.el;
     const actuallyPlaying = this.mode === 'sc' ? useScHost.getState().playing : !a.paused;
+    if (this.mode === 'sc' && actuallyPlaying) scPosition((ms) => { if (this.play) this.play.pos = ms; if (Math.abs(usePlayer.getState().position - ms) > 900) usePlayer.setState({ position: ms }); });
     if (this.play && s.playing && actuallyPlaying) {
       this.play.listened += 1000;
       if (this.mode === 'audio') this.play.pos = a.currentTime * 1000;

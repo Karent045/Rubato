@@ -84,8 +84,14 @@ export async function scLoad(widgetUrl: string, autoplay: boolean, volume: numbe
     });
   }
 }
-export function scPlay() { pendingPlay = true; if (widget && useScHost.getState().ready) { widget.play(); armTapHint(); } }
-export function scPause() { pendingPlay = false; clearTapHint(); widget?.pause(); }
+export function scPlay() {
+  pendingPlay = true;
+  // calling play() on an already playing widget makes iOS re-buffer (audible stutter)
+  if (widget && useScHost.getState().ready && !useScHost.getState().playing) { widget.play(); armTapHint(); }
+}
+/** Fallback when PLAY_PROGRESS events are throttled (seen in iOS WebViews). */
+export function scPosition(cb: (ms: number) => void) { widget?.getPosition((ms) => typeof ms === 'number' && cb(ms)); }
+export function scPause() { pendingPlay = false; clearTapHint(); if (useScHost.getState().playing) widget?.pause(); }
 export function scSeek(ms: number) { widget?.seekTo(ms); }
 export function scVolume(v: number) { widget?.setVolume(Math.round(v * 100)); }
 export function scDeactivate() { scPause(); useScHost.setState({ active: false, playing: false, needsTap: false }); }

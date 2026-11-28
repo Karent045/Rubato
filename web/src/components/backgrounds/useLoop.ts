@@ -14,7 +14,9 @@ export function useCanvasLoop(draw: (c: CanvasRenderingContext2D, w: number, h: 
   const drawRef = useRef(draw); drawRef.current = draw;
   useEffect(() => {
     const c = ref.current!; const ctx = c.getContext('2d')!;
-    let raf = 0; let last = 0; const start = performance.now(); const minDt = 1000 / (opts.fps ?? 45);
+    let raf = 0; let last = 0; const start = performance.now();
+    const touch = window.matchMedia('(pointer: coarse)').matches; // phones: cap at 30 fps to keep CPU free for audio
+    const minDt = 1000 / Math.min(opts.fps ?? 45, touch ? 30 : 60);
     const resize = () => { const dpr = Math.min(1.5, window.devicePixelRatio || 1); c.width = Math.max(1, c.clientWidth * dpr); c.height = Math.max(1, c.clientHeight * dpr); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); };
     const ro = new ResizeObserver(resize); ro.observe(c); resize();
     const frame = (now: number) => {

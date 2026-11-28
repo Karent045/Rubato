@@ -52,9 +52,13 @@ function FullPlayerInner() {
       onDragEnd={(_, i) => { if (i.offset.y > 140 || i.velocity.y > 700) setFull(false); }}>
       {/* ambient background from the artwork */}
       <div className="pointer-events-none absolute inset-0">
-        {t.cover_url && <img src={t.cover_url} alt="" className="absolute inset-0 h-full w-full scale-150 object-cover opacity-40 blur-[90px] saturate-150" />}
-        <div className="absolute -left-1/4 -top-1/4 h-[70vh] w-[70vh] rounded-full bg-wine-500/50 blur-[120px] animate-float" />
-        <div className="absolute -bottom-1/4 -right-1/4 h-[60vh] w-[60vh] rounded-full bg-ember/20 blur-[140px] animate-float [animation-delay:-6s]" />
+        {t.cover_url && (
+          <div className="absolute left-0 top-0 h-1/4 w-1/4 origin-top-left scale-[4.6]">
+            <img src={t.cover_url} alt="" className="h-full w-full object-cover opacity-45 blur-[22px] saturate-150" />
+          </div>
+        )}
+        <div className="absolute -left-1/4 -top-1/4 hidden h-[70vh] w-[70vh] rounded-full bg-wine-500/50 blur-[120px] animate-float lg:block" />
+        <div className="absolute -bottom-1/4 -right-1/4 hidden h-[60vh] w-[60vh] rounded-full bg-ember/20 blur-[140px] animate-float [animation-delay:-6s] lg:block" />
         <div className="absolute inset-0 bg-gradient-to-b from-ink/30 via-ink/60 to-ink" />
       </div>
 
