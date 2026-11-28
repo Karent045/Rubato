@@ -12,16 +12,21 @@ export default async function catalogRoutes(app: FastifyInstance) {
   app.get('/api/catalog', { preHandler: requireUser }, async (req) => {
     const p = z.object({
       genre: z.string().max(40).optional(), mood: z.enum(MOOD_IDS).optional(), q: z.string().max(100).optional(),
+      source: z.enum(['all', 'licensed', 'shared']).default('all'),
       sort: z.enum(['popular', 'new', 'random']).default('popular'), limit: z.coerce.number().min(1).max(200).default(60), offset: z.coerce.number().min(0).default(0),
     }).parse(req.query);
     const me = uid(req);
-    const params: unknown[] = [me]; const where = [`t.source = 'catalog'`, `t.status = 'ready'`, `t.visibility = 'public'`];
+    const params: unknown[] = [me]; const src = p.source === 'licensed' ? `t.source = 'catalog'` : p.source === 'shared' ? `t.source IN ('soundcloud_embed','tiktok_embed')` : `t.source IN ('catalog','soundcloud_embed','tiktok_embed')`;
+    const where = [src, `t.status = 'ready'`, `t.visibility = 'public'`, `NOT u.is_banned`];
     if (p.genre) { params.push(p.genre.toLowerCase()); where.push(`lower(t.genre) = $${params.length}`); }
     if (p.mood) { params.push(p.mood); where.push(`t.mood = $${params.length}`); }
     if (p.q) { params.push(`%${p.q.toLowerCase()}%`); where.push(`(lower(t.title) LIKE $${params.length} OR lower(t.artist) LIKE $${params.length})`); }
-    const order = p.sort === 'new' ? 't.created_at DESC' : p.sort === 'random' ? 'random()' : 't.play_count DESC, t.created_at DESC';
+    const order = p.sort === 'new' ? 'x.created_at DESC' : p.sort === 'random' ? 'random()' : 'x.play_count DESC, x.created_at DESC';
     params.push(p.limit, p.offset);
-    const rows = await q(`SELECT ${TRACK_COLS} FROM ${TRACK_FROM} WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT $${params.length - 1} OFFSET $${params.length}`, params);
+    // the same link shared by several people shows up once (the earliest share)
+    const rows = await q(`SELECT * FROM (SELECT DISTINCT ON (coalesce(t.source_url, t.id::text)) ${TRACK_COLS} FROM ${TRACK_FROM}
+      WHERE ${where.join(' AND ')} ORDER BY coalesce(t.source_url, t.id::text), t.created_at) x
+      ORDER BY ${order} LIMIT $${params.length - 1} OFFSET $${params.length}`, params);
     return { items: rows.map((r) => serializeTrack(r, me)) };
   });
 

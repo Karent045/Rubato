@@ -20,6 +20,7 @@ import { LoginScreen } from './LoginScreen';
 import { RoomSync } from './RoomSync';
 import { useApi } from '@/lib/api';
 import { Background } from './backgrounds/Background';
+import { PageTransition } from './PageTransition';
 
 const NAV = [
   { href: '/', label: 'Главная', icon: Home },
@@ -103,10 +104,11 @@ function BottomNav() {
             {n.accent ? (
               <span className="grid h-10 w-10 place-items-center rounded-2xl bg-gradient-to-br from-ember to-wine-500 text-white shadow-glow"><n.icon className="h-5 w-5" /></span>
             ) : (
-              <>
-                <n.icon className={clsx('h-6 w-6', active(n.href) && 'text-ember drop-shadow-[0_0_8px_rgba(255,77,109,.6)]')} />
+              <span className="relative flex flex-col items-center gap-1 px-3 py-1">
+                {active(n.href) && <motion.span layoutId="tab-pill" className="absolute inset-0 -z-10 rounded-2xl bg-white/[0.07]" transition={{ type: 'spring', stiffness: 420, damping: 34 }} />}
+                <n.icon className={clsx('h-6 w-6 transition-transform duration-300', active(n.href) ? 'scale-110 text-ember drop-shadow-[0_0_8px_rgba(255,77,109,.6)]' : 'scale-100')} />
                 <span>{n.label}</span>
-              </>
+              </span>
             )}
           </Link>
         ))}
@@ -146,7 +148,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <main className={clsx('min-h-dvh lg:pl-[248px]', hasTrack ? 'pb-[calc(var(--nav-h)+var(--mini-h)+var(--safe-bottom)+var(--sc-h,0px)+28px)] lg:pb-[calc(var(--player-h)+var(--sc-h,0px)+24px)]' : 'pb-[calc(var(--nav-h)+var(--safe-bottom)+20px)] lg:pb-10')}>
         <div className="mx-auto w-full max-w-[1400px] px-4 pt-[calc(var(--content-top)+16px)] sm:px-6 lg:px-10 lg:pt-8">
           <Maintenance />
-          {children}
+          <PageTransition>{children}</PageTransition>
         </div>
       </main>
       <MiniPlayer />

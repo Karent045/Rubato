@@ -17,7 +17,7 @@ import { serializeTrack } from '../lib/serialize.js';
 import { fetchTikTokMeta, isTikTokUrl, TIKTOK_EXPLANATION } from '../lib/tiktok.js';
 import { fetchSoundCloudMeta, extractSoundCloudUrl } from '../lib/soundcloud.js';
 import { MOOD_IDS } from '../lib/moods.js';
-import type { TrackRow } from '../lib/access.js';
+import { linkVisibility, type TrackRow } from '../lib/access.js';
 import { logError } from '../lib/log.js';
 
 const MAX_IMAGE = 8 * 1024 * 1024;
@@ -190,9 +190,9 @@ export default async function uploadRoutes(app: FastifyInstance) {
       } catch { /* cover is optional */ }
     }
     await q(`INSERT INTO tracks(id, owner_id, title, artist, cover_key, kind, source, source_url, embed, visibility, allow_save, status)
-      VALUES ($1,$2,$3,$4,$5,'embed','tiktok_embed',$6,$7,'private',false,'ready')`,
+      VALUES ($1,$2,$3,$4,$5,'embed','tiktok_embed',$6,$7,$8,false,'ready')`,
       [id, me, (b.title || meta.musicTitle || meta.title).slice(0, 200), (b.artist || meta.author).slice(0, 200), coverKey, b.url,
-        { provider: 'tiktok', embed_url: meta.embedUrl, author_url: meta.authorUrl, video_id: meta.videoId }]);
+        { provider: 'tiktok', embed_url: meta.embedUrl, author_url: meta.authorUrl, video_id: meta.videoId }, await linkVisibility(me)]);
     await q('INSERT INTO library_items(user_id, track_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [me, id]);
     reply.status(201);
     return serializeTrack((await one<TrackRow>('SELECT * FROM tracks WHERE id=$1', [id]))!, me);
@@ -214,9 +214,9 @@ export async function saveSoundCloudTrack(ownerId: number, link: string, fetchIm
     } catch { /* cover is optional */ }
   }
   await q(`INSERT INTO tracks(id, owner_id, title, artist, cover_key, kind, source, source_url, embed, visibility, allow_save, status)
-    VALUES ($1,$2,$3,$4,$5,'embed','soundcloud_embed',$6,$7,'private',true,'ready')`,
+    VALUES ($1,$2,$3,$4,$5,'embed','soundcloud_embed',$6,$7,$8,true,'ready')`,
     [id, ownerId, meta.title.slice(0, 200), meta.artist.slice(0, 200), coverKey, meta.url,
-      { provider: 'soundcloud', widget_url: meta.widgetUrl, is_playlist: meta.isPlaylist }]);
+      { provider: 'soundcloud', widget_url: meta.widgetUrl, is_playlist: meta.isPlaylist }, await linkVisibility(ownerId)]);
   await q('INSERT INTO library_items(user_id, track_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [ownerId, id]);
   return one<TrackRow>('SELECT * FROM tracks WHERE id=$1', [id]);
 }

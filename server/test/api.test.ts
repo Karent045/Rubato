@@ -535,3 +535,26 @@ test('soundcloud: link saved via official oEmbed, plays through embedded widget,
   assert.equal((await api(A)('GET', `/api/tracks/${t.id}`)).body.embed.widget_url, t.embed.widget_url);
   assert.equal((await api(A)('POST', '/api/soundcloud/save', { url: 'https://example.com/x' })).status, 400);
 });
+
+test('shared links are public by default, show up once in the catalog, and can be made private in settings', async () => {
+  const { saveSoundCloudTrack } = await import('../src/routes/upload.js');
+  const { q } = await import('../src/db/index.js');
+  const fakeFetch = (async (url: any) => String(url).includes('oembed')
+    ? new Response(JSON.stringify({ title: 'Dawn Echo by Some Artist', author_name: 'Some Artist',
+        html: '<iframe src="https://w.soundcloud.com/player/?url=https%3A%2F%2Fapi.soundcloud.com%2Ftracks%2F77"></iframe>' }), { status: 200 })
+    : new Response('', { status: 404 })) as typeof fetch;
+  const [alice] = await q(`SELECT id FROM users WHERE tg_id = 111`);
+  const [bob] = await q(`SELECT id FROM users WHERE tg_id = 222`);
+  const ta = await saveSoundCloudTrack(alice.id, 'https://soundcloud.com/some-artist/dawn-echo', fakeFetch);
+  const tb = await saveSoundCloudTrack(bob.id, 'https://soundcloud.com/some-artist/dawn-echo', fakeFetch);
+  assert.equal(ta!.visibility, 'public');
+  const cat = (await api(B)('GET', '/api/catalog?source=shared&sort=new')).body.items.filter((x: any) => x.title === 'Dawn Echo');
+  assert.equal(cat.length, 1, 'same link from two people appears once');
+  // Bob opts out: his links (old and new) become private
+  assert.equal((await api(B)('PATCH', '/api/me', { privacy: { links_public: false } })).status, 200);
+  assert.equal((await api(B)('GET', `/api/tracks/${tb!.id}`)).body.visibility, 'private');
+  const later = await saveSoundCloudTrack(bob.id, 'https://soundcloud.com/some-artist/another', fakeFetch);
+  assert.equal(later!.visibility, 'private');
+  assert.ok([403, 404].includes((await api(A)('GET', `/api/tracks/${later!.id}`)).status), 'others cannot see it');
+  await api(B)('PATCH', '/api/me', { privacy: { links_public: true } });
+});

@@ -10,7 +10,7 @@ import { q, one } from '../db/index.js';
 import { upsertTgUser, createLoginToken } from '../routes/auth.js';
 import { resolveStartParam } from '../routes/social.js';
 import { createUploadedTrack, checkQuota, saveSoundCloudTrack } from '../routes/upload.js';
-import { getTrackFor, canSave, type TrackRow, type UserRow } from '../lib/access.js';
+import { getTrackFor, canSave, linkVisibility, type TrackRow, type UserRow } from '../lib/access.js';
 import { extractTikTokUrl, fetchTikTokMeta, TIKTOK_EXPLANATION } from '../lib/tiktok.js';
 import { extractSoundCloudUrl, fetchSoundCloudMeta } from '../lib/soundcloud.js';
 import { newId, newToken } from '../lib/ids.js';
@@ -304,8 +304,8 @@ export function createBot() {
         try { const r = await fetch(meta.thumbnail, { signal: AbortSignal.timeout(8000) }); if (r.ok) coverKey = (await saveImage(`covers/${id}.webp`, Buffer.from(await r.arrayBuffer()))).key; } catch { /* optional */ }
       }
       await q(`INSERT INTO tracks(id, owner_id, title, artist, cover_key, kind, source, source_url, embed, visibility, allow_save, status)
-        VALUES ($1,$2,$3,$4,$5,'embed','tiktok_embed',$6,$7,'private',false,'ready')`,
-        [id, u.id, (meta.musicTitle || meta.title).slice(0, 200), meta.author.slice(0, 200), coverKey, p.url, { provider: 'tiktok', embed_url: meta.embedUrl, video_id: meta.videoId, author_url: meta.authorUrl }]);
+        VALUES ($1,$2,$3,$4,$5,'embed','tiktok_embed',$6,$7,$8,false,'ready')`,
+        [id, u.id, (meta.musicTitle || meta.title).slice(0, 200), meta.author.slice(0, 200), coverKey, p.url, { provider: 'tiktok', embed_url: meta.embedUrl, video_id: meta.videoId, author_url: meta.authorUrl }, await linkVisibility(u.id)]);
       await q('INSERT INTO library_items(user_id, track_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [u.id, id]);
       pending.delete(ctx.match[1]);
       await ctx.answerCallbackQuery('Сохранено');
@@ -321,7 +321,7 @@ export function createBot() {
       const t = await saveSoundCloudTrack(u.id, p.url);
       pending.delete(ctx.match[1]);
       await ctx.answerCallbackQuery('Сохранено');
-      await ctx.editMessageText(`✅ «${t!.title}» — ${t!.artist}\nв вашей библиотеке.`, { reply_markup: appBtn('▶️ Слушать', `/track/${t!.id}`).row().text('📁 В плей-лист', `addpl:${t!.id}`) }).catch(() => {});
+      await ctx.editMessageText(`✅ «${t!.title}» — ${t!.artist}\nв вашей библиотеке${t!.visibility === 'public' ? ' и в общем каталоге' : ''}.`, { reply_markup: appBtn('▶️ Слушать', `/track/${t!.id}`).row().text('📁 В плей-лист', `addpl:${t!.id}`) }).catch(() => {});
     } catch (e: any) { await ctx.answerCallbackQuery({ text: e.message ?? 'Ошибка', show_alert: true }); }
   });
 

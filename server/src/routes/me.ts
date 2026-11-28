@@ -39,13 +39,15 @@ export default async function meRoutes(app: FastifyInstance) {
   app.patch('/api/me', { preHandler: requireUser }, async (req) => {
     const b = z.object({
       bio: z.string().max(300).nullable().optional(),
-      privacy: z.object({ profile_public: z.boolean(), show_activity: z.boolean(), show_history: z.boolean(), show_favorites: z.boolean() }).partial().optional(),
+      privacy: z.object({ profile_public: z.boolean(), show_activity: z.boolean(), show_history: z.boolean(), show_favorites: z.boolean(), links_public: z.boolean() }).partial().optional(),
       prefs: z.object({ crossfade_sec: z.number().min(0).max(12), radio: z.boolean(), volume: z.number().min(0).max(1),
         background: z.string().max(80), bg_dim: z.number().min(0).max(0.9), bg_motion: z.boolean() }).partial().optional(),
     }).parse(req.body);
     if (b.bio !== undefined) await q('UPDATE users SET bio=$2 WHERE id=$1', [uid(req), b.bio?.trim() || null]);
     if (b.privacy) await q('UPDATE users SET privacy = privacy || $2::jsonb WHERE id=$1', [uid(req), JSON.stringify(b.privacy)]);
     if (b.prefs) await q('UPDATE users SET prefs = prefs || $2::jsonb WHERE id=$1', [uid(req), JSON.stringify(b.prefs)]);
+    // apply the links setting to links already shared, too
+    if (b.privacy?.links_public !== undefined) await q(`UPDATE tracks SET visibility=$2, updated_at=now() WHERE owner_id=$1 AND source IN ('soundcloud_embed','tiktok_embed') AND status <> 'removed'`, [uid(req), b.privacy.links_public ? 'public' : 'private']);
     if (b.privacy?.show_activity === false) await q('UPDATE users SET now_playing_track_id=NULL WHERE id=$1', [uid(req)]);
     return meSummary(uid(req));
   });
@@ -95,8 +97,9 @@ export default async function meRoutes(app: FastifyInstance) {
           ORDER BY li.added_at DESC LIMIT 12`, [me]),
     ]);
     const recommendations = await recommend(me, 12);
-    const catalog = await q(`SELECT ${TRACK_COLS} FROM ${TRACK_FROM} WHERE t.source='catalog' AND t.status='ready' AND t.visibility='public'
-      ORDER BY t.play_count DESC, random() LIMIT 14`, [me]);
+    const catalog = await q(`SELECT * FROM (SELECT DISTINCT ON (coalesce(t.source_url, t.id::text)) ${TRACK_COLS} FROM ${TRACK_FROM}
+      WHERE t.source IN ('catalog','soundcloud_embed','tiktok_embed') AND t.status='ready' AND t.visibility='public' AND NOT u.is_banned
+      ORDER BY coalesce(t.source_url, t.id::text), t.created_at) x ORDER BY x.play_count DESC, random() LIMIT 14`, [me]);
     const c = cont as any;
     const showContinue = c && c.kind === 'audio' && c.resume_ms > 10_000 && c.resume_ms < c.duration_ms - 10_000;
     return {

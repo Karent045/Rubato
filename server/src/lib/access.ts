@@ -4,7 +4,7 @@ import { forbidden, notFound } from './errors.js';
 export interface UserRow {
   id: number; tg_id: number; username: string | null; first_name: string; last_name: string | null;
   photo_url: string | null; avatar_key: string | null; bio: string | null; is_banned: boolean; ban_reason: string | null;
-  privacy: { profile_public: boolean; show_activity: boolean; show_history: boolean; show_favorites: boolean };
+  privacy: { profile_public: boolean; show_activity: boolean; show_history: boolean; show_favorites: boolean; links_public?: boolean };
   prefs: Record<string, any>; now_playing_track_id: string | null; now_playing_at: string | null;
   storage_bytes: number; created_at: string; language_code: string | null;
 }
@@ -68,4 +68,10 @@ export async function getOwnPlaylist(id: string, userId: number) {
   if (!p) throw notFound('Плей-лист не найден');
   if (p.owner_id !== userId) throw forbidden('Изменять плей-лист может только владелец');
   return p;
+}
+
+/** Visibility for a link someone shares (SoundCloud/TikTok): public unless the owner opted out in settings. */
+export async function linkVisibility(ownerId: number): Promise<'public' | 'private'> {
+  const u = await one<{ privacy: UserRow['privacy'] }>('SELECT privacy FROM users WHERE id=$1', [ownerId]);
+  return u?.privacy?.links_public === false ? 'private' : 'public';
 }

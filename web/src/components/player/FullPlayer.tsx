@@ -13,7 +13,7 @@ import { Visualizer } from './Visualizer';
 import { TransportControls, VolumeControl } from './Controls';
 import { Lyrics } from './Lyrics';
 import { Queue, RadioBadge } from './Queue';
-import { SC_SLOT_ID, ScTapHint } from './SoundCloudHost';
+import { ScSlot, ScTapHint } from './SoundCloudHost';
 import { isSoundCloud } from '@/lib/soundcloud';
 import { toggleFavorite } from '@/lib/actions';
 import { backButton, haptic } from '@/lib/telegram';
@@ -104,9 +104,10 @@ function FullPlayerInner() {
 
             {isSoundCloud(t) ? (
               <>
-                <div id={SC_SLOT_ID} className="mt-3 h-[64px] w-full" />
-                <div className="mt-2"><Waveform peaks={null} height={28} /></div>
+                <ScSlot />
+                <div className="mt-2"><Waveform peaks={null} height={36} /></div>
                 <ScTapHint />
+                {t.source_url && <a href={t.source_url} target="_blank" rel="noopener noreferrer" className="mt-1 block text-center text-[11px] text-fog-500 hover:text-fog">Звук: SoundCloud · оригинал ↗</a>}
               </>
             ) : (
               <>

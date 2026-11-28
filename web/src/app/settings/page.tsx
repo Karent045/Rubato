@@ -53,6 +53,7 @@ export default function SettingsPage() {
         <Toggle checked={me.privacy.profile_public} onChange={(v) => patch({ privacy: { profile_public: v } })} label="Публичный профиль" hint="Профиль виден по ссылке и в поиске" />
         <Toggle checked={me.privacy.show_activity} onChange={(v) => patch({ privacy: { show_activity: v } })} label="Показывать, что я слушаю" hint="Music Activity в вашем профиле" />
         <Toggle checked={me.privacy.show_favorites} onChange={(v) => patch({ privacy: { show_favorites: v } })} label="Показывать любимые треки" />
+        <Toggle checked={me.privacy.links_public !== false} onChange={(v) => patch({ privacy: { links_public: v } }, v ? 'Ваши ссылки видны всем в каталоге' : 'Ваши ссылки теперь видны только вам')} label="Делиться присланными ссылками" hint="Треки SoundCloud и TikTok, которые вы присылаете, появляются в общем каталоге. Выключите, чтобы они были видны только вам" />
         <Toggle checked={me.privacy.show_history} onChange={(v) => patch({ privacy: { show_history: v } })} label="Показывать историю прослушивания" />
       </section>
 
