@@ -1,0 +1,63 @@
+# Render Blueprint: Dashboard → New → Blueprint → choose this repository.
+# Creates the app (one Docker web service) + PostgreSQL. You will be asked for the values marked sync:false.
+services:
+  - type: web
+    name: rubato
+    runtime: docker
+    dockerfilePath: ./Dockerfile.render
+    region: frankfurt
+    plan: 0.5c-512mb          # Starter: no spin-down. "free" works too, but sleeps after 15 min idle
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase: { name: rubato-db, property: connectionString }
+      - key: BOT_TOKEN
+        sync: false
+      - key: BOT_USERNAME
+        sync: false
+      - key: BOT_MODE
+        value: webhook
+      - key: BOT_WEBHOOK_SECRET
+        generateValue: true
+      - key: BOT_MAIN_APP
+        value: "false"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: MEDIA_SECRET
+        generateValue: true
+      - key: ADMIN_JWT_SECRET
+        generateValue: true
+      - key: ADMIN_USERNAME
+        value: admin
+      - key: ADMIN_PASSWORD
+        sync: false
+      # Object storage for audio/covers (Render disks are not shared and the free plan has none).
+      # Recommended: Cloudflare R2 (10 GB free). See docs/RENDER.md.
+      - key: STORAGE_DRIVER
+        value: s3
+      - key: S3_ENDPOINT
+        sync: false
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_ACCESS_KEY
+        sync: false
+      - key: S3_SECRET_KEY
+        sync: false
+      - key: S3_REGION
+        value: auto
+      - key: JAMENDO_CLIENT_ID
+        sync: false
+      - key: WORKER_CONCURRENCY
+        value: "1"
+      - key: MAX_UPLOAD_MB
+        value: "100"
+      - key: NODE_OPTIONS
+        value: --max-old-space-size=256
+
+databases:
+  - name: rubato-db
+    databaseName: rubato
+    region: frankfurt
+    plan: 0.1c-256mb          # Basic-256mb. "free" expires after 30 days

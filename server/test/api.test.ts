@@ -1,0 +1,503 @@
+/**
+ * End-to-end API tests against a real PostgreSQL + FFmpeg + local storage.
+ * Run: DATABASE_URL=postgres://.../rubato_test npm test
+ */
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const BOT_TOKEN = '123456:TEST-token-for-signature-checks';
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rubato-test-'));
+Object.assign(process.env, {
+  NODE_ENV: 'test', BOT_TOKEN, BOT_USERNAME: 'rubato_test_bot', STORAGE_DRIVER: 'local',
+  STORAGE_DIR: path.join(tmp, 'storage'), TMP_DIR: path.join(tmp, 'work'),
+  DATABASE_URL: process.env.TEST_DATABASE_URL || 'postgres://rubato:rubato@localhost:5432/rubato_test',
+  ADMIN_USERNAME: 'admin', RATE_LIMIT_PER_MIN: '100000', WEBAPP_URL: 'https://music.example.com',
+});
+
+let app: any, pool: any, worker: any, signInitData: any, bcrypt: any;
+const files: Record<string, string> = {};
+
+function ff(args: string[]) { execFileSync('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', ...args]); }
+
+before(async () => {
+  bcrypt = (await import('bcryptjs')).default;
+  process.env.ADMIN_PASSWORD_HASH = bcrypt.hashSync('super-secret-admin', 4);
+  ({ pool } = await import('../src/db/index.js'));
+  await pool.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
+  const { migrate } = await import('../src/db/migrate.js');
+  await migrate(() => {});
+  ({ signInitData } = await import('../src/lib/telegram-auth.js'));
+  const { buildApp } = await import('../src/app.js');
+  app = await buildApp({ logger: false });
+  const { startWorker } = await import('../src/jobs/worker.js');
+  worker = startWorker(2, () => {});
+
+  const d = path.join(tmp, 'fixtures'); fs.mkdirSync(d);
+  files.cover = path.join(d, 'cover.png');
+  ff(['-f', 'lavfi', '-i', 'color=c=0x8a1530:s=300x300', '-frames:v', '1', files.cover]);
+  files.mp3 = path.join(d, 'Some Artist - Night Drive.mp3');
+  ff(['-f', 'lavfi', '-i', 'sine=frequency=440:duration=6', '-i', files.cover, '-map', '0:a', '-map', '1:v', '-c:a', 'libmp3lame', '-b:a', '128k',
+    '-c:v', 'mjpeg', '-disposition:v', 'attached_pic', '-id3v2_version', '3', '-metadata', 'title=Tagged Title', '-metadata', 'artist=Tagged Artist', files.mp3]);
+  files.wav = path.join(d, 'field recording.wav');
+  ff(['-f', 'lavfi', '-i', 'sine=frequency=220:duration=4', files.wav]);
+  files.mp4 = path.join(d, 'my video.mp4');
+  ff(['-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=15:duration=4', '-f', 'lavfi', '-i', 'sine=frequency=330:duration=4', '-shortest', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', files.mp4]);
+  files.silentVideo = path.join(d, 'silent.mp4');
+  ff(['-f', 'lavfi', '-i', 'testsrc=size=160x120:rate=10:duration=2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', files.silentVideo]);
+  files.fake = path.join(d, 'virus.mp3');
+  fs.writeFileSync(files.fake, Buffer.concat([Buffer.from('MZ\x90\x00'), Buffer.alloc(4096, 7)]));
+});
+
+after(async () => {
+  worker?.stop();
+  await app?.close();
+  await new Promise((r) => setTimeout(r, 300));
+  await pool?.end();
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+// ---------- helpers ----------
+async function login(id: number, name: string) {
+  const initData = signInitData({ id, first_name: name, username: name.toLowerCase() }, BOT_TOKEN);
+  const r = await app.inject({ method: 'POST', url: '/api/auth/telegram', payload: { initData } });
+  assert.equal(r.statusCode, 200, r.body);
+  return r.json().token as string;
+}
+const api = (token: string | null) => async (method: string, url: string, payload?: unknown) => {
+  const r = await app.inject({ method, url, payload: payload as any, headers: token ? { authorization: `Bearer ${token}` } : {} });
+  let body: any = null; try { body = r.json(); } catch { body = r.body; }
+  return { status: r.statusCode, body, headers: r.headers, raw: r.rawPayload };
+};
+
+function multipart(fields: Record<string, string>, fileList: { field: string; path: string; type: string }[]) {
+  const boundary = '----rubato' + Math.random().toString(16).slice(2);
+  const chunks: Buffer[] = [];
+  for (const [k, v] of Object.entries(fields)) chunks.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${k}"\r\n\r\n${v}\r\n`));
+  for (const f of fileList) {
+    chunks.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${f.field}"; filename="${path.basename(f.path)}"\r\nContent-Type: ${f.type}\r\n\r\n`));
+    chunks.push(fs.readFileSync(f.path)); chunks.push(Buffer.from('\r\n'));
+  }
+  chunks.push(Buffer.from(`--${boundary}--\r\n`));
+  return { payload: Buffer.concat(chunks), headers: { 'content-type': `multipart/form-data; boundary=${boundary}` } };
+}
+async function upload(token: string, file: string, type: string, fields: Record<string, string> = {}, cover?: string) {
+  const fl = [{ field: 'file', path: file, type }]; if (cover) fl.push({ field: 'cover', path: cover, type: 'image/png' });
+  const m = multipart({ rights_confirmed: 'true', ...fields }, fl);
+  const r = await app.inject({ method: 'POST', url: '/api/upload', payload: m.payload, headers: { ...m.headers, authorization: `Bearer ${token}` } });
+  return { status: r.statusCode, body: r.json() };
+}
+async function waitTrack(token: string, id: string, timeout = 30000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeout) {
+    const r = await api(token)('GET', `/api/tracks/${id}`);
+    if (r.body.status !== 'processing') return r.body;
+    await new Promise((res) => setTimeout(res, 250));
+  }
+  throw new Error('timeout waiting for processing');
+}
+
+let A: string, B: string;
+const ids: Record<string, string> = {};
+
+// ---------- tests ----------
+test('auth: initData signature is verified on the server', async () => {
+  A = await login(111, 'Alice');
+  B = await login(222, 'Bob');
+  const forged = signInitData({ id: 111, first_name: 'Alice' }, '999:WRONG');
+  const r = await app.inject({ method: 'POST', url: '/api/auth/telegram', payload: { initData: forged } });
+  assert.equal(r.statusCode, 401);
+  const tampered = signInitData({ id: 111, first_name: 'Alice' }, BOT_TOKEN).replace('111', '112');
+  assert.equal((await app.inject({ method: 'POST', url: '/api/auth/telegram', payload: { initData: tampered } })).statusCode, 401);
+  const old = new URLSearchParams(signInitData({ id: 1, first_name: 'x' }, BOT_TOKEN)); // expired
+  const p = new URLSearchParams({ auth_date: String(Math.floor(Date.now() / 1000) - 3 * 86400), user: old.get('user')! });
+  const { validateInitData } = await import('../src/lib/telegram-auth.js');
+  assert.throws(() => validateInitData(p.toString() + '&hash=00', BOT_TOKEN));
+  assert.equal((await api(null)('GET', '/api/me')).status, 401);
+  assert.equal((await api('garbage')('GET', '/api/me')).status, 401);
+  const me = await api(A)('GET', '/api/me');
+  assert.equal(me.body.name, 'Alice');
+  // start_param is returned for deep links
+  const withParam = signInitData({ id: 111, first_name: 'Alice' }, BOT_TOKEN, { start_param: 'track_abc' });
+  const r2 = await app.inject({ method: 'POST', url: '/api/auth/telegram', payload: { initData: withParam } });
+  assert.equal(r2.json().start_param, 'track_abc');
+  assert.equal(r2.json().user_id, me.body.id, 'same account on every device');
+});
+
+test('upload: MP3 with tags + embedded cover is processed, playable and seekable', async () => {
+  const r = await upload(A, files.mp3, 'audio/mpeg', { visibility: 'private' });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.equal(r.body.status, 'processing');
+  const t = await waitTrack(A, r.body.id);
+  assert.equal(t.status, 'ready', t.error);
+  assert.equal(t.title, 'Tagged Title');
+  assert.equal(t.artist, 'Tagged Artist');
+  assert.equal(t.format, 'mp3');
+  assert.ok(t.duration_ms > 5500 && t.duration_ms < 6600, `duration ${t.duration_ms}`);
+  assert.equal(t.peaks.length, 120);
+  assert.ok(t.cover_url, 'embedded artwork extracted');
+  assert.ok(t.in_library);
+  ids.mp3 = t.id;
+  // streaming with HTTP Range
+  const s = await app.inject({ method: 'GET', url: t.stream_url, headers: { range: 'bytes=0-1023' } });
+  assert.equal(s.statusCode, 206);
+  assert.equal(s.headers['content-type'], 'audio/mpeg');
+  assert.equal(s.rawPayload.length, 1024);
+  assert.match(String(s.headers['content-range']), /^bytes 0-1023\/\d+$/);
+  const c = await app.inject({ method: 'GET', url: t.cover_url });
+  assert.equal(c.statusCode, 200);
+  assert.equal(c.headers['content-type'], 'image/webp');
+  // tampered signature
+  const bad = await app.inject({ method: 'GET', url: t.stream_url.replace(/sig=[^&]+/, 'sig=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA') });
+  assert.equal(bad.statusCode, 403);
+});
+
+test('upload: user-entered title wins, WAV is transcoded to AAC/M4A, custom cover saved', async () => {
+  const r = await upload(A, files.wav, 'audio/wav', { title: 'Мой трек', artist: 'Алиса', mood: 'calm', visibility: 'public' }, files.cover);
+  assert.equal(r.status, 201);
+  const t = await waitTrack(A, r.body.id);
+  assert.equal(t.status, 'ready', t.error);
+  assert.equal(t.title, 'Мой трек');
+  assert.equal(t.format, 'm4a');
+  assert.equal(t.mood, 'calm');
+  assert.ok(t.cover_url);
+  ids.wav = t.id;
+});
+
+test('upload: audio is extracted from a user video, frame becomes the cover', async () => {
+  const r = await upload(A, files.mp4, 'video/mp4', { visibility: 'unlisted' });
+  const t = await waitTrack(A, r.body.id);
+  assert.equal(t.status, 'ready', t.error);
+  assert.equal(t.source, 'video_upload');
+  assert.equal(t.format, 'm4a');
+  assert.ok(t.cover_url);
+  assert.equal(t.title, 'my video');
+  ids.video = t.id;
+});
+
+test('upload: malicious / invalid files are rejected safely', async () => {
+  const fake = await upload(A, files.fake, 'audio/mpeg');
+  const t1 = await waitTrack(A, fake.body.id);
+  assert.equal(t1.status, 'failed');
+  assert.match(t1.error, /Неподдерживаемый тип/);
+  const silent = await upload(A, files.silentVideo, 'video/mp4');
+  const t2 = await waitTrack(A, silent.body.id);
+  assert.equal(t2.status, 'failed');
+  assert.match(t2.error, /нет звуковой дорожки/);
+  const noRights = multipart({}, [{ field: 'file', path: files.wav, type: 'audio/wav' }]);
+  const r = await app.inject({ method: 'POST', url: '/api/upload', payload: noRights.payload, headers: { ...noRights.headers, authorization: `Bearer ${A}` } });
+  assert.equal(r.statusCode, 400, 'rights confirmation required');
+  const { q } = await import('../src/db/index.js');
+  const errs = await q(`SELECT * FROM jobs WHERE status='failed'`);
+  assert.ok(errs.length >= 2, 'failed jobs visible for admin');
+});
+
+test('access control: private / unlisted / public, saving permissions', async () => {
+  const b = api(B);
+  assert.equal((await b('GET', `/api/tracks/${ids.mp3}`)).status, 403, 'private track hidden');
+  assert.equal((await b('POST', `/api/tracks/${ids.mp3}/library`)).status, 403);
+  assert.equal((await b('GET', `/api/tracks/${ids.video}`)).status, 200, 'unlisted reachable by link');
+  const pub = await b('GET', `/api/tracks/${ids.wav}`);
+  assert.equal(pub.status, 200);
+  assert.ok(pub.body.stream_url);
+  assert.equal(pub.body.share.telegram, `https://t.me/rubato_test_bot?start=track_${ids.wav}`);
+  assert.equal((await b('POST', `/api/tracks/${ids.wav}/library`)).status, 200);
+  const lib = await b('GET', '/api/library?filter=saved');
+  assert.deepEqual(lib.body.items.map((t: any) => t.id), [ids.wav]);
+  // owner forbids saving
+  await api(A)('PATCH', `/api/tracks/${ids.video}`, { allow_save: false });
+  assert.equal((await b('POST', `/api/tracks/${ids.video}/library`)).status, 403);
+  // only owner edits
+  assert.equal((await b('PATCH', `/api/tracks/${ids.wav}`, { title: 'hack' })).status, 403);
+  assert.equal((await b('DELETE', `/api/tracks/${ids.wav}`)).status, 403);
+  // unauthenticated viewer can open public track (web link)
+  assert.equal((await api(null)('GET', `/api/tracks/${ids.wav}`)).status, 200);
+  assert.equal((await api(null)('GET', `/api/tracks/${ids.mp3}`)).status, 403);
+});
+
+test('lyrics: owner adds LRC, synced lines parsed; others read only', async () => {
+  const lrc = '[00:00.50] Первая строка\n[00:02.00] Вторая строка\n[00:03.25][00:04.00] Припев';
+  const r = await api(A)('PUT', `/api/tracks/${ids.wav}/lyrics`, { text: lrc });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.synced.length, 4);
+  assert.deepEqual(r.body.synced[0], { t: 500, text: 'Первая строка' });
+  const rb = await api(B)('GET', `/api/tracks/${ids.wav}/lyrics`);
+  assert.equal(rb.body.can_edit, false);
+  assert.match(rb.body.plain, /Вторая строка/);
+  assert.equal((await api(B)('PUT', `/api/tracks/${ids.wav}/lyrics`, { text: 'x' })).status, 403);
+  const plain = await api(A)('PUT', `/api/tracks/${ids.mp3}/lyrics`, { text: 'Просто текст\nбез меток' });
+  assert.equal(plain.body.synced, null);
+});
+
+test('playlists: create, add, reorder, collage, privacy, copy, delete', async () => {
+  const a = api(A);
+  const c = await a('POST', '/api/playlists', { title: 'Ночные', description: 'Для поездок', visibility: 'private' });
+  assert.equal(c.status, 201);
+  const pid = c.body.id; ids.pl = pid;
+  const add = await a('POST', `/api/playlists/${pid}/tracks`, { track_ids: [ids.mp3, ids.wav, ids.video, ids.mp3] });
+  assert.equal(add.body.added, 3, 'duplicates ignored');
+  const entries = add.body.playlist.tracks.map((t: any) => t.entry_id);
+  const re = await a('PUT', `/api/playlists/${pid}/order`, { entry_ids: [...entries].reverse() });
+  assert.deepEqual(re.body.tracks.map((t: any) => t.id), [ids.video, ids.wav, ids.mp3]);
+  assert.equal((await a('PUT', `/api/playlists/${pid}/order`, { entry_ids: [entries[0]] })).status, 400);
+  // collage built by the worker
+  let pl: any;
+  for (let i = 0; i < 40; i++) { pl = (await a('GET', `/api/playlists/${pid}`)).body; if (pl.cover_url) break; await new Promise((r) => setTimeout(r, 200)); }
+  assert.ok(pl.cover_url, 'collage generated');
+  assert.equal(pl.has_custom_cover, false);
+  assert.equal((await app.inject({ method: 'GET', url: pl.cover_url })).statusCode, 200);
+  // privacy
+  assert.equal((await api(B)('GET', `/api/playlists/${pid}`)).status, 403);
+  await a('PATCH', `/api/playlists/${pid}`, { visibility: 'public', title: 'Ночные поездки' });
+  const seen = await api(B)('GET', `/api/playlists/${pid}`);
+  assert.equal(seen.status, 200);
+  assert.equal(seen.body.title, 'Ночные поездки');
+  assert.ok(!seen.body.tracks.some((t: any) => t.id === ids.mp3), "owner's private track hidden from others");
+  assert.equal((await api(B)('POST', `/api/playlists/${pid}/tracks`, { track_ids: [ids.wav] })).status, 403);
+  const copy = await api(B)('POST', `/api/playlists/${pid}/copy`);
+  assert.equal(copy.status, 201);
+  assert.deepEqual(copy.body.tracks.map((t: any) => t.id), [ids.wav], 'only saveable tracks copied');
+  // custom cover
+  const m = multipart({}, [{ field: 'file', path: files.cover, type: 'image/png' }]);
+  const cov = await app.inject({ method: 'POST', url: `/api/playlists/${pid}/cover`, payload: m.payload, headers: { ...m.headers, authorization: `Bearer ${A}` } });
+  assert.equal(cov.json().has_custom_cover, true);
+  // remove entry
+  const first = re.body.tracks[0].entry_id;
+  const del = await a('DELETE', `/api/playlists/${pid}/tracks/${first}`);
+  assert.equal(del.body.tracks.length, 2);
+  // delete playlist (copy)
+  assert.equal((await api(B)('DELETE', `/api/playlists/${copy.body.id}`)).status, 200);
+  assert.equal((await api(B)('GET', `/api/playlists/${copy.body.id}`)).status, 404);
+});
+
+test('favorites, plays, history, continue listening, stats, home', async () => {
+  const a = api(A);
+  await a('POST', `/api/tracks/${ids.wav}/favorite`);
+  assert.equal((await a('GET', '/api/favorites')).body.items[0].id, ids.wav);
+  const p = await a('POST', '/api/plays', { track_id: ids.mp3, context_type: 'playlist', context_id: ids.pl });
+  await a('PATCH', `/api/plays/${p.body.play_id}`, { listened_ms: 3000, position_ms: 3000 });
+  const p2 = await a('POST', '/api/plays', { track_id: ids.wav });
+  await a('PATCH', `/api/plays/${p2.body.play_id}`, { listened_ms: 4000, position_ms: 4000, completed: true });
+  assert.equal((await api(B)('PATCH', `/api/plays/${p.body.play_id}`, { listened_ms: 1, position_ms: 1 })).status, 404, 'cannot touch other users plays');
+  const h = await a('GET', '/api/history');
+  assert.equal(h.body.items.length, 2);
+  const s = await a('GET', '/api/stats?days=30');
+  assert.equal(s.body.totals.plays, 2);
+  assert.equal(s.body.totals.listened_ms, 7000);
+  assert.equal(s.body.top_playlist.id, ids.pl);
+  assert.equal(s.body.daily.length, 30);
+  const home = await a('GET', '/api/home');
+  assert.equal(home.body.recent.length, 2);
+  assert.ok(home.body.playlists.length >= 1);
+  assert.ok(home.body.moods.length >= 6);
+  assert.ok(Array.isArray(home.body.recommendations));
+  const homeB = await api(B)('GET', '/api/home');
+  assert.ok(homeB.body.fresh.some((t: any) => t.id === ids.wav), 'public track appears in new additions');
+  assert.ok(!homeB.body.fresh.some((t: any) => t.id === ids.mp3));
+});
+
+test('search, artists, moods, radio, search history', async () => {
+  const r = await api(B)('GET', `/api/search?q=${encodeURIComponent('мой')}`);
+  assert.ok(r.body.tracks.some((t: any) => t.id === ids.wav));
+  const r2 = await api(B)('GET', '/api/search?q=Tagged');
+  assert.equal(r2.body.tracks.length, 0, 'private tracks of others never appear in search');
+  const r3 = await api(A)('GET', '/api/search?q=Tagged');
+  assert.equal(r3.body.tracks[0].id, ids.mp3);
+  assert.ok(r3.body.artists.some((x: any) => x.name === 'Tagged Artist'));
+  const pls = await api(B)('GET', `/api/search?q=${encodeURIComponent('ночные')}`);
+  assert.equal(pls.body.playlists[0].id, ids.pl);
+  const users = await api(B)('GET', '/api/search?q=alice');
+  assert.equal(users.body.users[0].name, 'Alice');
+  const hist = await api(B)('GET', '/api/search/history');
+  assert.ok(hist.body.items.length >= 3);
+  await api(B)('DELETE', '/api/search/history');
+  assert.equal((await api(B)('GET', '/api/search/history')).body.items.length, 0);
+  const mood = await api(B)('GET', '/api/moods/calm');
+  assert.ok(mood.body.tracks.some((t: any) => t.id === ids.wav));
+  const radio = await api(A)('GET', `/api/radio?seed=${ids.mp3}`);
+  assert.ok(radio.body.length >= 1);
+  assert.ok(!radio.body.some((t: any) => t.id === ids.mp3), 'seed excluded');
+  const art = await api(A)('GET', `/api/artists/${encodeURIComponent('Tagged Artist')}`);
+  assert.equal(art.body.tracks.length, 1);
+});
+
+test('profile, privacy settings, music activity, share links', async () => {
+  const a = api(A);
+  const me = (await a('GET', '/api/me')).body;
+  await a('POST', '/api/me/now-playing', { track_id: ids.wav });
+  let prof = await api(B)('GET', `/api/users/${me.id}`);
+  assert.equal(prof.status, 200);
+  assert.equal(prof.body.now_playing.track.id, ids.wav);
+  assert.equal(prof.body.recent, null, 'history hidden by default');
+  assert.ok(prof.body.tracks.every((t: any) => t.visibility === 'public'));
+  await a('PATCH', '/api/me', { privacy: { show_activity: false, show_history: true }, bio: 'Люблю ночную музыку', prefs: { crossfade_sec: 6 } });
+  prof = await api(B)('GET', `/api/users/${me.id}`);
+  assert.equal(prof.body.now_playing, null);
+  assert.ok(Array.isArray(prof.body.recent));
+  assert.equal(prof.body.bio, 'Люблю ночную музыку');
+  assert.equal((await a('GET', '/api/me')).body.prefs.crossfade_sec, 6, 'player prefs synced across devices');
+  await a('PATCH', '/api/me', { privacy: { profile_public: false } });
+  assert.equal((await api(B)('GET', `/api/users/${me.id}`)).status, 403);
+  await a('PATCH', '/api/me', { privacy: { profile_public: true } });
+  const res = await api(null)('GET', `/api/resolve/track_${ids.wav}`);
+  assert.deepEqual(res.body, { type: 'track', id: ids.wav, path: `/track/${ids.wav}` });
+  assert.equal((await api(null)('GET', '/api/resolve/profile_5')).body.path, '/u/5');
+});
+
+test('listening together: host controls, guests follow, private tracks refused', async () => {
+  const room = await api(A)('POST', '/api/rooms');
+  assert.ok(room.body.id);
+  const j = await api(B)('POST', `/api/rooms/${room.body.id}/join`);
+  assert.equal(j.body.members.length, 2);
+  assert.equal((await api(A)('POST', `/api/rooms/${room.body.id}/state`, { track_id: ids.mp3, position_ms: 0, is_playing: true })).status, 400);
+  assert.equal((await api(A)('POST', `/api/rooms/${room.body.id}/state`, { track_id: ids.wav, position_ms: 1000, is_playing: true })).status, 200);
+  assert.equal((await api(B)('POST', `/api/rooms/${room.body.id}/state`, { track_id: ids.wav, position_ms: 0, is_playing: false })).status, 403);
+  const st = await api(B)('GET', `/api/rooms/${room.body.id}`);
+  assert.equal(st.body.track.id, ids.wav);
+  assert.ok(st.body.position_ms >= 1000);
+  await api(A)('POST', `/api/rooms/${room.body.id}/leave`);
+  assert.equal((await api(B)('GET', `/api/rooms/${room.body.id}`)).status, 404, 'room closes when host leaves');
+});
+
+test('reports + admin panel with separate auth: overview, ban, remove content, settings', async () => {
+  assert.equal((await api(B)('POST', `/api/tracks/${ids.wav}/report`, { reason: 'Нарушение авторских прав' })).status, 200);
+  assert.equal((await api(A)('GET', '/api/admin/overview')).status, 401, 'user token is not an admin token');
+  assert.equal((await api(null)('POST', '/api/admin/login', { username: 'admin', password: 'wrong' })).status, 401);
+  const lg = await api(null)('POST', '/api/admin/login', { username: 'admin', password: 'super-secret-admin' });
+  assert.equal(lg.status, 200);
+  const ad = api(lg.body.token);
+  assert.equal((await api(lg.body.token)('GET', '/api/me')).status, 401, 'admin token is not a user token');
+  const ov = await ad('GET', '/api/admin/overview');
+  assert.ok(ov.body.counts.users >= 2);
+  assert.equal(ov.body.counts.open_reports, 1);
+  assert.ok(ov.body.storage.bytes > 0);
+  const rep = await ad('GET', '/api/admin/reports');
+  assert.equal(rep.body.items[0].target_id, ids.wav);
+  assert.ok((await ad('GET', '/api/admin/jobs?status=failed')).body.items.length >= 2);
+  assert.ok((await ad('GET', '/api/admin/errors')).body.items.length >= 2);
+  // remove content
+  assert.equal((await ad('DELETE', `/api/admin/tracks/${ids.wav}`, { reason: 'Жалоба правообладателя' })).status, 200);
+  assert.equal((await api(B)('GET', `/api/tracks/${ids.wav}`)).status, 404);
+  assert.equal((await ad('GET', '/api/admin/overview')).body.counts.open_reports, 0);
+  // ban
+  const users = await ad('GET', '/api/admin/users?q=bob');
+  const bob = users.body.items[0];
+  await ad('POST', `/api/admin/users/${bob.id}/ban`, { reason: 'спам', notify: false });
+  assert.equal((await api(B)('GET', '/api/me')).status, 403);
+  await ad('POST', `/api/admin/users/${bob.id}/unban`);
+  assert.equal((await api(B)('GET', '/api/me')).status, 200);
+  // settings: disable uploads
+  await ad('PUT', '/api/admin/settings', { uploads_enabled: false });
+  const up = await upload(A, files.wav, 'audio/wav');
+  assert.equal(up.status, 403);
+  await ad('PUT', '/api/admin/settings', { uploads_enabled: true, user_quota_mb: 10 });
+  assert.ok((await ad('GET', '/api/admin/audit')).body.items.length >= 5);
+});
+
+test('owner deletes a track: files removed, storage usage decreases', async () => {
+  const before = (await api(A)('GET', '/api/me')).body.storage_bytes;
+  const t = (await api(A)('GET', `/api/tracks/${ids.video}`)).body;
+  assert.equal((await api(A)('DELETE', `/api/tracks/${ids.video}`)).status, 200);
+  const after = (await api(A)('GET', '/api/me')).body.storage_bytes;
+  assert.equal(before - after, t.size_bytes);
+  assert.equal((await app.inject({ method: 'GET', url: t.stream_url })).statusCode, 404);
+});
+
+test('tiktok: non-TikTok URLs rejected; no audio extraction offered', async () => {
+  assert.equal((await api(A)('POST', '/api/tiktok/resolve', { url: 'https://youtube.com/watch?v=1' })).status, 400);
+  const { isTikTokUrl, videoIdFromUrl, extractTikTokUrl, fetchTikTokMeta } = await import('../src/lib/tiktok.js');
+  assert.ok(isTikTokUrl('https://www.tiktok.com/@user/video/7234567890123456789'));
+  assert.ok(isTikTokUrl('https://vm.tiktok.com/ZMabc123/'));
+  assert.equal(videoIdFromUrl('https://www.tiktok.com/@u/video/7234567890123456789?lang=ru'), '7234567890123456789');
+  assert.equal(extractTikTokUrl('смотри https://vt.tiktok.com/ZS123/ круто'), 'https://vt.tiktok.com/ZS123/');
+  const fakeFetch = (async () => new Response(JSON.stringify({ title: 'dance #fyp ♬ original sound - artist', author_name: 'Some Creator',
+    thumbnail_url: 'https://x/y.jpg', embed_product_id: '7234567890123456789' }), { status: 200 })) as typeof fetch;
+  const meta = await fetchTikTokMeta('https://www.tiktok.com/@u/video/7234567890123456789', fakeFetch);
+  assert.equal(meta.musicTitle, 'original sound - artist');
+  assert.equal(meta.embedUrl, 'https://www.tiktok.com/player/v1/7234567890123456789?music_info=1&description=1');
+  const r = await api(A)('POST', '/api/tiktok/resolve', { url: 'https://www.tiktok.com/@u/video/7234567890123456789' });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.can_extract_audio, false);
+  assert.match(r.body.explanation, /собственн|своё|права/i);
+});
+
+test('quota: uploads blocked over the per-user limit', async () => {
+  const { q } = await import('../src/db/index.js');
+  await q(`UPDATE users SET storage_bytes = 11 * 1024 * 1024 WHERE tg_id = 111`);
+  const r = await upload(A, files.wav, 'audio/wav');
+  assert.equal(r.status, 403);
+  assert.match(r.body.message, /лимит/);
+});
+
+test('catalog: Jamendo track imported with license, mood from tags, dedup, visible to everyone', async () => {
+  const { importJamendoTrack, moodFromTags, licenseName } = await import('../src/lib/catalog.js');
+  assert.equal(moodFromTags(['electronic', 'dance']), 'party');
+  assert.equal(moodFromTags(['ambient', 'relaxing']), 'calm');
+  assert.equal(licenseName('http://creativecommons.org/licenses/by-nc-sa/3.0/'), 'CC BY-NC-SA 3.0');
+  const mp3 = fs.readFileSync(files.mp3); const png = fs.readFileSync(files.cover);
+  const fakeFetch = (async (url: string) => new Response(String(url).includes('.png') ? png : mp3, { status: 200 })) as unknown as typeof fetch;
+  const jt = { id: '999001', name: 'Free Song', artist_name: 'Indie Artist', duration: 6, image: 'https://usercontent.jamendo.com/x.png',
+    audio: 'https://prod-1.storage.jamendo.com/?trackid=999001', audiodownload: 'https://prod-1.storage.jamendo.com/download/999001',
+    audiodownload_allowed: true, license_ccurl: 'http://creativecommons.org/licenses/by/3.0/', musicinfo: { tags: { genres: ['electronic'], vartags: ['dance'] } } };
+  const r1 = await importJamendoTrack(jt as any, fakeFetch);
+  assert.equal(r1.skipped, false);
+  const r2 = await importJamendoTrack(jt as any, fakeFetch);
+  assert.equal(r2.skipped, true, 'no duplicates');
+  const { q } = await import('../src/db/index.js');
+  for (let i = 0; i < 120; i++) { const [row] = await q('SELECT status FROM tracks WHERE id=$1', [r1.id]); if (row.status !== 'processing') break; await new Promise((r) => setTimeout(r, 250)); }
+  const t = (await api(B)('GET', `/api/tracks/${r1.id}`)).body;
+  assert.equal(t.status, 'ready', t.error);
+  assert.equal(t.title, 'Free Song', 'catalog metadata wins over file tags');
+  assert.equal(t.is_catalog, true);
+  assert.equal(t.mood, 'party');
+  assert.equal(t.license.name, 'CC BY 3.0');
+  assert.match(t.license.attribution, /Indie Artist/);
+  assert.ok(t.can_save);
+  const cat = await api(B)('GET', '/api/catalog?genre=electronic');
+  assert.deepEqual(cat.body.items.map((x: any) => x.id), [r1.id]);
+  const genres = await api(B)('GET', '/api/catalog/genres');
+  assert.equal(genres.body[0].title, 'Электроника');
+  const home = await api(B)('GET', '/api/home');
+  assert.ok(home.body.catalog.some((x: any) => x.id === r1.id));
+  await assert.rejects(importJamendoTrack({ ...jt, id: '2', audiodownload_allowed: false, audiodownload: '' } as any, fakeFetch));
+});
+
+test('backgrounds: admin uploads video + image, users list them, video is served as mp4', async () => {
+  const lg = await api(null)('POST', '/api/admin/login', { username: 'admin', password: 'super-secret-admin' });
+  const up = async (file: string, type: string, title: string) => {
+    const m = multipart({ title }, [{ field: 'file', path: file, type }]);
+    return app.inject({ method: 'POST', url: '/api/admin/backgrounds', payload: m.payload, headers: { ...m.headers, authorization: `Bearer ${lg.body.token}` } });
+  };
+  assert.equal((await up(files.mp4, 'video/mp4', 'Неон')).statusCode, 200);
+  assert.equal((await up(files.cover, 'image/png', 'Бордо')).statusCode, 200);
+  assert.equal((await up(files.fake, 'video/mp4', 'bad')).statusCode, 400);
+  const list = await api(B)('GET', '/api/backgrounds');
+  assert.equal(list.body.length, 2);
+  const v = list.body.find((b: any) => b.kind === 'video');
+  assert.match(v.id, /^custom:/);
+  const res = await app.inject({ method: 'GET', url: v.url, headers: { range: 'bytes=0-99' } });
+  assert.equal(res.statusCode, 206);
+  assert.equal(res.headers['content-type'], 'video/mp4');
+  assert.equal((await api(B)('PATCH', '/api/me', { prefs: { background: v.id, bg_dim: 0.4 } })).body.prefs.background, v.id);
+  const id = v.id.slice(7);
+  await api(lg.body.token)('DELETE', `/api/admin/backgrounds/${id}`);
+  assert.equal((await api(B)('GET', '/api/backgrounds')).body.length, 1);
+});
+
+test('robustness: a job whose source file vanished fails cleanly and the worker keeps running', async () => {
+  const { q } = await import('../src/db/index.js');
+  const { enqueue } = await import('../src/jobs/queue.js');
+  const [u] = await q(`SELECT id FROM users WHERE tg_id = 222`);
+  await q(`INSERT INTO tracks(id, owner_id, title, source, status) VALUES ('ghost00001', $1, 'Ghost', 'upload', 'processing')`, [u.id]);
+  await enqueue('process_audio', { trackId: 'ghost00001', incomingKey: 'incoming/does-not-exist' });
+  let row: any;
+  for (let i = 0; i < 60; i++) { [row] = await q(`SELECT status, error FROM tracks WHERE id='ghost00001'`); if (row.status !== 'processing') break; await new Promise((r) => setTimeout(r, 200)); }
+  assert.equal(row.status, 'failed');
+  assert.match(row.error, /не найден/);
+  // worker still alive: a normal upload is processed afterwards
+  const r = await upload(B, files.wav, 'audio/wav', { title: 'После сбоя' });
+  assert.equal((await waitTrack(B, r.body.id)).status, 'ready');
+});

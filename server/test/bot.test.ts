@@ -1,0 +1,112 @@
+/**
+ * Bot tests: real handlers + real DB/FFmpeg; Telegram API calls are intercepted.
+ */
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rubato-bot-'));
+Object.assign(process.env, {
+  NODE_ENV: 'test', BOT_TOKEN: '42:BOT-test', BOT_USERNAME: 'rubato_test_bot', STORAGE_DRIVER: 'local',
+  STORAGE_DIR: path.join(tmp, 'storage'), TMP_DIR: path.join(tmp, 'work'), WEBAPP_URL: 'https://music.example.com',
+  DATABASE_URL: process.env.TEST_DATABASE_URL || 'postgres://rubato:rubato@localhost:5432/rubato_test',
+});
+
+let bot: any, pool: any, worker: any, q: any;
+const calls: { method: string; payload: any }[] = [];
+const audioFile = path.join(tmp, 'song.mp3');
+let upd = 1;
+
+before(async () => {
+  execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=500:duration=3', '-c:a', 'libmp3lame', audioFile]);
+  ({ pool, q } = await import('../src/db/index.js'));
+  await pool.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
+  await (await import('../src/db/migrate.js')).migrate(() => {});
+  const { createBot } = await import('../src/bot/index.js');
+  bot = createBot();
+  bot.botInfo = { id: 42, is_bot: true, first_name: 'Rubato', username: 'rubato_test_bot', can_join_groups: false, can_read_all_group_messages: false, supports_inline_queries: true };
+  bot.api.config.use(async (_prev: any, method: string, payload: any) => {
+    calls.push({ method, payload });
+    if (method === 'getFile') return { ok: true, result: { file_id: payload.file_id, file_unique_id: 'u', file_path: audioFile } };
+    return { ok: true, result: method.startsWith('send') || method === 'editMessageText' ? { message_id: 1, date: 0, chat: { id: 7, type: 'private' } } : true };
+  });
+  // the worker notifies through its own Api instance; intercept that too
+  const notify = await import('../src/lib/notify.js');
+  notify.botApi()!.config.use(async (_p: any, method: string, payload: any) => { calls.push({ method, payload }); return { ok: true, result: { message_id: 2, date: 0, chat: { id: 7, type: 'private' } } }; });
+  worker = (await import('../src/jobs/worker.js')).startWorker(1, () => {});
+});
+after(async () => { worker.stop(); await new Promise((r) => setTimeout(r, 200)); await pool.end(); fs.rmSync(tmp, { recursive: true, force: true }); });
+
+const from = { id: 7, is_bot: false, first_name: 'Маша', username: 'masha' };
+const chat = { id: 7, type: 'private' as const, first_name: 'Маша' };
+const msg = (extra: any) => bot.handleUpdate({ update_id: upd++, message: { message_id: upd, date: Math.floor(Date.now() / 1000), chat, from, ...extra } });
+const cb = (data: string) => bot.handleUpdate({ update_id: upd++, callback_query: { id: String(upd), from, chat_instance: 'x', data, message: { message_id: 5, date: 0, chat, from } } });
+const last = (m: string) => [...calls].reverse().find((c) => c.method === m)?.payload;
+
+test('/start greets and offers to open the Mini App', async () => {
+  await msg({ text: '/start', entities: [{ type: 'bot_command', offset: 0, length: 6 }] });
+  const p = last('sendMessage');
+  assert.match(p.text, /Привет, Маша/);
+  assert.equal(p.reply_markup.inline_keyboard[0][0].web_app.url, 'https://music.example.com/');
+  const [u] = await q('SELECT * FROM users WHERE tg_id=7');
+  assert.ok(u, 'user registered in the shared DB');
+});
+
+test('audio file → rights confirmation → library → processed → notification', async () => {
+  await msg({ audio: { file_id: 'FILE1', file_unique_id: 'u1', duration: 3, title: 'Летняя', performer: 'Маша', file_size: 50000 } });
+  const ask = last('sendMessage');
+  assert.match(ask.text, /Подтвердите, что у вас есть права/);
+  const confirm = ask.reply_markup.inline_keyboard[0][0].callback_data;
+  await cb(confirm);
+  const [t] = await q(`SELECT * FROM tracks WHERE source='telegram_audio'`);
+  assert.equal(t.title, 'Летняя');
+  for (let i = 0; i < 60; i++) { const [r] = await q('SELECT status FROM tracks WHERE id=$1', [t.id]); if (r.status !== 'processing') break; await new Promise((r) => setTimeout(r, 200)); }
+  const [done] = await q('SELECT * FROM tracks WHERE id=$1', [t.id]);
+  assert.equal(done.status, 'ready');
+  const n = calls.find((c) => c.method === 'sendMessage' && /добавлено в вашу библиотеку/.test(c.payload.text));
+  assert.ok(n, 'user notified when processing finished');
+  assert.equal(n!.payload.reply_markup.inline_keyboard[0][0].web_app.url, `https://music.example.com/track/${t.id}`);
+  // add to a new playlist from the chat
+  await cb(`newpl:${t.id}`);
+  const [pl] = await q('SELECT p.*, (SELECT count(*)::int FROM playlist_tracks WHERE playlist_id=p.id) n FROM playlists p');
+  assert.equal(pl.n, 1);
+  await cb(`pl:${pl.id}:${t.id}`);
+  assert.match(last('editMessageText').text, /уже есть/);
+});
+
+test('platform link in chat opens the right track; private tracks are protected', async () => {
+  const [t] = await q('SELECT id FROM tracks LIMIT 1');
+  await msg({ text: `глянь https://t.me/rubato_test_bot?start=track_${t.id}` });
+  assert.match(last('sendMessage').text, /Летняя/);
+  // another user cannot see a private track
+  const other = { id: 8, is_bot: false, first_name: 'Петя' };
+  await bot.handleUpdate({ update_id: upd++, message: { message_id: 99, date: 0, chat: { id: 8, type: 'private' }, from: other, text: `/start track_${t.id}`, entities: [{ type: 'bot_command', offset: 0, length: 6 }] } });
+  assert.match(last('sendMessage').text, /приватная/);
+});
+
+test('TikTok link: explanation, no audio download, upload alternative offered', async () => {
+  await msg({ text: 'https://www.tiktok.com/@someone/video/7234567890123456789' });
+  const p = last('sendMessage');
+  assert.match(p.text, /извлечь нельзя/);
+  const buttons = p.reply_markup.inline_keyboard.flat();
+  assert.ok(buttons.some((b: any) => b.web_app?.url?.endsWith('/upload')));
+});
+
+test('commands: /library /playlists /favorites /history /profile /login /help', async () => {
+  for (const c of ['library', 'playlists', 'favorites', 'history', 'profile', 'login', 'help']) {
+    const before = calls.length;
+    await msg({ text: `/${c}`, entities: [{ type: 'bot_command', offset: 0, length: c.length + 1 }] });
+    assert.ok(calls.slice(before).some((x) => x.method === 'sendMessage'), `/${c} replied`);
+  }
+  assert.match(last('sendMessage').text, /\/upload/);
+  const [tok] = await q('SELECT * FROM login_tokens');
+  assert.ok(tok, '/login issued a one-time token');
+});
+
+test('unsupported document is refused', async () => {
+  await msg({ document: { file_id: 'D', file_unique_id: 'd', file_name: 'setup.exe', mime_type: 'application/x-msdownload' } });
+  assert.match(last('sendMessage').text, /не поддерживается/);
+});

@@ -1,0 +1,22 @@
+# Automatic HTTPS (required by Telegram Mini Apps). Set DOMAIN in .env.
+{$DOMAIN} {
+	encode zstd gzip
+	request_body {
+		max_size 2GB
+	}
+	@api path /api/*
+	handle @api {
+		# flush_interval -1: stream SSE (Listening Together) and audio without buffering
+		reverse_proxy server:4000 {
+			flush_interval -1
+		}
+	}
+	handle {
+		reverse_proxy web:3000
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		-Server
+	}
+}

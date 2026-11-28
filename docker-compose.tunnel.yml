@@ -1,0 +1,16 @@
+# Quick start WITHOUT your own domain: a free Cloudflare tunnel gives an https://*.trycloudflare.com address.
+#   docker compose -f docker-compose.yml -f docker-compose.tunnel.yml up -d tunnel
+#   docker compose -f docker-compose.yml -f docker-compose.tunnel.yml logs tunnel | grep trycloudflare   -> copy the address into DOMAIN in .env
+#   docker compose -f docker-compose.yml -f docker-compose.tunnel.yml up -d --build
+# Note: the free quick-tunnel address changes after every restart of the tunnel container — fine for testing,
+# for a permanent bot use a domain (main docker-compose.yml with Caddy) or a named Cloudflare tunnel.
+services:
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --url http://web:3000
+  caddy:
+    profiles: ["disabled"]
+  server:
+    environment:
+      BOT_MODE: polling

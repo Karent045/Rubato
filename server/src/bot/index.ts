@@ -1,0 +1,373 @@
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { Bot, InlineKeyboard, type Context } from 'grammy';
+import type { InlineQueryResultArticle } from 'grammy/types';
+import { config, shareLinks } from '../config.js';
+import { q, one } from '../db/index.js';
+import { upsertTgUser, createLoginToken } from '../routes/auth.js';
+import { resolveStartParam } from '../routes/social.js';
+import { createUploadedTrack, checkQuota } from '../routes/upload.js';
+import { getTrackFor, canSave, type TrackRow, type UserRow } from '../lib/access.js';
+import { extractTikTokUrl, fetchTikTokMeta, TIKTOK_EXPLANATION } from '../lib/tiktok.js';
+import { newId, newToken } from '../lib/ids.js';
+import { openAppKeyboard, webAppUrl, canUseWebAppButtons } from '../lib/notify.js';
+import { displayName, coverUrl } from '../lib/serialize.js';
+import { addTracks } from '../routes/playlists.js';
+import { logError } from '../lib/log.js';
+import { HttpError } from '../lib/errors.js';
+import { saveImage } from '../lib/images.js';
+
+const BOT_API_FILE_LIMIT = 20 * 1024 * 1024; // cloud Bot API getFile limit; use a local Bot API server for up to 2 GB
+const fmtDur = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}`;
+const esc = (s: string) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]!));
+
+interface Pending { kind: 'file'; fileId: string; fileName: string; size: number; source: 'telegram_audio' | 'telegram_video'; title?: string; artist?: string; at: number }
+interface PendingTT { kind: 'tiktok'; url: string; at: number }
+const pending = new Map<string, Pending | PendingTT>();
+setInterval(() => { for (const [k, v] of pending) if (Date.now() - v.at > 30 * 60_000) pending.delete(k); }, 60_000).unref();
+
+async function userOf(ctx: Context): Promise<UserRow | null> {
+  if (!ctx.from || ctx.from.is_bot) return null;
+  const u = await upsertTgUser({ id: ctx.from.id, first_name: ctx.from.first_name, last_name: ctx.from.last_name, username: ctx.from.username, language_code: ctx.from.language_code });
+  if (u.is_banned) { await ctx.reply(`⛔ Аккаунт заблокирован${u.ban_reason ? `: ${u.ban_reason}` : ''}.`); return null; }
+  return u;
+}
+
+const appBtn = (label: string, p: string) => openAppKeyboard(label, p);
+
+async function sendTrackCard(ctx: Context, u: UserRow, id: string) {
+  let t: TrackRow;
+  try { t = await getTrackFor(id, u.id); } catch (e) {
+    return ctx.reply(e instanceof HttpError && e.status === 403 ? '🔒 Это приватная композиция — доступ есть только у владельца.' : '😕 Композиция не найдена или удалена.');
+  }
+  const owner = await one<UserRow>('SELECT * FROM users WHERE id=$1', [t.owner_id]);
+  const kb = appBtn('▶️ Слушать', `/track/${t.id}`);
+  if (t.owner_id !== u.id && canSave(t, u.id)) kb.row().text('➕ В мою библиотеку', `lib:${t.id}`);
+  if (canSave(t, u.id)) kb.row().text('📁 В плей-лист', `addpl:${t.id}`);
+  const text = `🎵 <b>${esc(t.title)}</b>\n${esc(t.artist)}${t.duration_ms ? ` · ${fmtDur(t.duration_ms)}` : ''}\n\nДобавил(а): ${esc(owner ? displayName(owner) : '—')}`;
+  return ctx.reply(text, { parse_mode: 'HTML', reply_markup: kb });
+}
+
+async function sendPlaylistCard(ctx: Context, u: UserRow, id: string) {
+  const p = await one('SELECT p.*, (SELECT count(*)::int FROM playlist_tracks WHERE playlist_id=p.id) n FROM playlists p WHERE p.id=$1', [id]);
+  if (!p || (p.visibility === 'private' && p.owner_id !== u.id)) return ctx.reply('🔒 Плей-лист не найден или приватный.');
+  return ctx.reply(`💿 <b>${esc(p.title)}</b>\n${p.n} треков${p.description ? `\n\n${esc(p.description)}` : ''}`, { parse_mode: 'HTML', reply_markup: appBtn('▶️ Открыть плей-лист', `/playlist/${p.id}`) });
+}
+
+async function handleStartParam(ctx: Context, u: UserRow, param: string) {
+  const r = resolveStartParam(param);
+  if (!r) return false;
+  if (r.type === 'track') await sendTrackCard(ctx, u, r.id);
+  else if (r.type === 'playlist') await sendPlaylistCard(ctx, u, r.id);
+  else if (r.type === 'profile') await ctx.reply('👤 Музыкальный профиль', { reply_markup: appBtn('Открыть профиль', r.path) });
+  else if (r.type === 'room') await ctx.reply('🎧 Вас пригласили слушать музыку вместе!', { reply_markup: appBtn('Присоединиться', r.path) });
+  else if (r.type === 'upload') await ctx.reply('Загрузка музыки', { reply_markup: appBtn('⬆️ Открыть загрузку', '/upload') });
+  return true;
+}
+
+/** Finds links to our own platform inside arbitrary text. */
+function findPlatformParam(text: string): string | null {
+  const bot = config.BOT_USERNAME.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const m1 = new RegExp(`t\\.me/${bot}(?:/\\w+)?\\?start(?:app)?=([A-Za-z0-9_-]+)`, 'i').exec(text);
+  if (m1) return m1[1];
+  const host = config.WEBAPP_URL.replace(/^https?:\/\//, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const m2 = new RegExp(`${host}/(track|playlist|u|room)/([A-Za-z0-9-]+)`, 'i').exec(text);
+  if (m2) return `${m2[1] === 'u' ? 'profile' : m2[1]}_${m2[2]}`;
+  return null;
+}
+
+async function downloadTelegramFile(bot: Bot, fileId: string, dest: string) {
+  const f = await bot.api.getFile(fileId);
+  if (!f.file_path) throw new Error('Telegram не вернул путь к файлу');
+  if (path.isAbsolute(f.file_path) && fs.existsSync(f.file_path)) { await fsp.copyFile(f.file_path, dest); return; } // local Bot API server
+  const res = await fetch(`${config.TELEGRAM_API_ROOT}/file/bot${config.BOT_TOKEN}/${f.file_path}`);
+  if (!res.ok || !res.body) throw new Error(`Не удалось скачать файл из Telegram (${res.status})`);
+  await pipeline(Readable.fromWeb(res.body as any), fs.createWriteStream(dest));
+}
+
+const HELP = `🎧 <b>${config.APP_NAME}</b> — ваша музыкальная платформа в Telegram.
+
+<b>Что я умею</b>
+• Пришлите аудиофайл (MP3, M4A, AAC, WAV, FLAC, OGG) — добавлю в библиотеку
+• Пришлите своё видео — извлеку звуковую дорожку
+• Пришлите ссылку TikTok — покажу информацию и сохраню ссылку со встроенным плеером
+• Пришлите ссылку на трек или плей-лист платформы — открою его
+
+<b>Команды</b>
+/music — открыть платформу
+/library — моя библиотека
+/playlists — мои плей-листы
+/favorites — избранное
+/history — история прослушивания
+/upload — добавить музыку
+/profile — профиль
+/login — вход с компьютера в браузере
+/help — помощь`;
+
+async function sendLoginLink(ctx: Context, u: UserRow) {
+  if (ctx.chat?.type !== 'private') return ctx.reply('Команда работает только в личном чате с ботом.');
+  const token = newToken();
+  await createLoginToken(u.id, token);
+  await ctx.reply('🔐 Ссылка для входа с компьютера (действует 10 минут, одноразовая). Никому её не пересылайте.',
+    { reply_markup: new InlineKeyboard().url('Войти в браузере', webAppUrl(`/auth?token=${token}`)) });
+}
+
+export function createBot() {
+  const bot = new Bot(config.BOT_TOKEN, { client: { apiRoot: config.TELEGRAM_API_ROOT } });
+
+  bot.catch(async (err) => { await logError('bot', err.error, { update: err.ctx.update.update_id }); });
+
+  bot.command('start', async (ctx) => {
+    const u = await userOf(ctx); if (!u) return;
+    const param = ctx.match?.trim();
+    if (param === 'login') return sendLoginLink(ctx, u);
+    if (param && (await handleStartParam(ctx, u, param))) return;
+    await ctx.reply(`Привет, ${esc(u.first_name || 'друг')}! 👋\n\nЭто <b>${config.APP_NAME}</b> — ваша личная музыкальная платформа: плеер, плей-листы, тексты песен и обмен треками с друзьями.\n\nПришлите мне аудио или видео, чтобы добавить музыку, или откройте приложение.`,
+      { parse_mode: 'HTML', reply_markup: appBtn('🎧 Открыть музыку', '/').row().text('❓ Помощь', 'help') });
+  });
+  bot.command('help', (ctx) => ctx.reply(HELP, { parse_mode: 'HTML' }));
+  bot.callbackQuery('help', async (ctx) => { await ctx.answerCallbackQuery(); await ctx.reply(HELP, { parse_mode: 'HTML' }); });
+  bot.command('music', async (ctx) => { if (await userOf(ctx)) await ctx.reply('🎧 Ваша музыка ждёт', { reply_markup: appBtn('Открыть платформу', '/') }); });
+  bot.command('upload', async (ctx) => {
+    if (!(await userOf(ctx))) return;
+    await ctx.reply('⬆️ Чтобы добавить музыку:\n• пришлите аудиофайл или видео прямо сюда (до 20 МБ),\n• или откройте загрузку в приложении — там можно указать название, исполнителя и обложку.',
+      { reply_markup: appBtn('Открыть загрузку', '/upload') });
+  });
+
+  bot.command('library', async (ctx) => {
+    const u = await userOf(ctx); if (!u) return;
+    const rows = await q<TrackRow>(`SELECT t.* FROM library_items li JOIN tracks t ON t.id=li.track_id WHERE li.user_id=$1 AND t.status <> 'removed' ORDER BY li.added_at DESC LIMIT 10`, [u.id]);
+    const total = await one<{ n: number }>('SELECT count(*)::int n FROM library_items WHERE user_id=$1', [u.id]);
+    const list = rows.map((t, i) => `${i + 1}. ${esc(t.title)} — ${esc(t.artist)}${t.status === 'processing' ? ' ⏳' : t.status === 'failed' ? ' ⚠️' : ''}`).join('\n');
+    await ctx.reply(rows.length ? `📚 <b>Моя библиотека</b> (${total?.n})\n\n${list}` : '📚 Библиотека пока пуста. Пришлите аудиофайл, чтобы начать!',
+      { parse_mode: 'HTML', reply_markup: appBtn('Открыть библиотеку', '/library') });
+  });
+  bot.command('favorites', async (ctx) => {
+    const u = await userOf(ctx); if (!u) return;
+    const rows = await q<TrackRow>(`SELECT t.* FROM favorites f JOIN tracks t ON t.id=f.track_id WHERE f.user_id=$1 AND t.status <> 'removed' ORDER BY f.created_at DESC LIMIT 10`, [u.id]);
+    await ctx.reply(rows.length ? `❤️ <b>Избранное</b>\n\n${rows.map((t, i) => `${i + 1}. ${esc(t.title)} — ${esc(t.artist)}`).join('\n')}` : '❤️ В избранном пока пусто.',
+      { parse_mode: 'HTML', reply_markup: appBtn('Открыть избранное', '/favorites') });
+  });
+  bot.command('history', async (ctx) => {
+    const u = await userOf(ctx); if (!u) return;
+    const rows = await q(`SELECT t.title, t.artist, p.started_at FROM plays p JOIN tracks t ON t.id=p.track_id WHERE p.user_id=$1 AND t.status <> 'removed' ORDER BY p.started_at DESC LIMIT 10`, [u.id]);
+    await ctx.reply(rows.length ? `🕘 <b>Недавно прослушано</b>\n\n${rows.map((t, i) => `${i + 1}. ${esc(t.title)} — ${esc(t.artist)}`).join('\n')}` : '🕘 История пока пуста.',
+      { parse_mode: 'HTML', reply_markup: appBtn('Открыть историю', '/history') });
+  });
+  bot.command('playlists', async (ctx) => {
+    const u = await userOf(ctx); if (!u) return;
+    const rows = await q(`SELECT p.id, p.title, p.visibility, (SELECT count(*)::int FROM playlist_tracks WHERE playlist_id=p.id) n FROM playlists p WHERE owner_id=$1 ORDER BY updated_at DESC LIMIT 8`, [u.id]);
+    const kb = new InlineKeyboard();
+    for (const p of rows) (canUseWebAppButtons() ? kb.webApp(`💿 ${p.title} · ${p.n}`, webAppUrl(`/playlist/${p.id}`)) : kb.url(`💿 ${p.title} · ${p.n}`, webAppUrl(`/playlist/${p.id}`))).row();
+    (canUseWebAppButtons() ? kb.webApp('＋ Создать плей-лист', webAppUrl('/playlists?new=1')) : kb.url('＋ Создать плей-лист', webAppUrl('/playlists?new=1')));
+    await ctx.reply(rows.length ? '💿 <b>Мои плей-листы</b>' : '💿 У вас пока нет плей-листов.', { parse_mode: 'HTML', reply_markup: kb });
+  });
+  bot.command('profile', async (ctx) => {
+    const u = await userOf(ctx); if (!u) return;
+    const c = await one(`SELECT (SELECT count(*)::int FROM library_items WHERE user_id=$1) lib, (SELECT count(*)::int FROM playlists WHERE owner_id=$1) pls,
+      (SELECT count(*)::int FROM favorites WHERE user_id=$1) fav, (SELECT coalesce(sum(listened_ms),0)::bigint FROM plays WHERE user_id=$1) ms`, [u.id]);
+    const hours = Math.round(Number(c.ms) / 360000) / 10;
+    await ctx.reply(`👤 <b>${esc(displayName(u))}</b>\n\n🎵 Треков: ${c.lib}\n💿 Плей-листов: ${c.pls}\n❤️ Избранное: ${c.fav}\n⏱ Прослушано: ${hours} ч\n\nСсылка на профиль: ${shareLinks('profile', String(u.id)).telegram}`,
+      { parse_mode: 'HTML', reply_markup: appBtn('Открыть профиль', '/profile').row().url('📊 Статистика', webAppUrl('/stats')) });
+  });
+  bot.command('login', async (ctx) => {
+    const u = await userOf(ctx); if (!u) return;
+    await sendLoginLink(ctx, u);
+  });
+
+  // ---- incoming media ----
+  const askRights = async (ctx: Context, p: Pending) => {
+    if (p.size > BOT_API_FILE_LIMIT && config.TELEGRAM_API_ROOT.includes('api.telegram.org')) {
+      return ctx.reply(`📦 Файл больше 20 МБ — Telegram не позволяет ботам скачивать такие файлы. Загрузите его через приложение (до ${config.MAX_UPLOAD_MB} МБ).`, { reply_markup: appBtn('⬆️ Загрузить в приложении', '/upload') });
+    }
+    const key = newId();
+    pending.set(key, p);
+    await ctx.reply(`🎵 <b>${esc(p.title || p.fileName)}</b>\n\nДобавить в библиотеку? Подтвердите, что у вас есть права на этот файл (ваша запись, купленный трек, свободная лицензия и т.п.).`, {
+      parse_mode: 'HTML', reply_to_message_id: ctx.msg?.message_id,
+      reply_markup: new InlineKeyboard().text('✅ Права есть — добавить', `imp:${key}`).row().text('Отмена', `cancel:${key}`),
+    });
+  };
+
+  bot.on('message:audio', async (ctx) => {
+    if (!(await userOf(ctx))) return;
+    const a = ctx.message.audio;
+    await askRights(ctx, { kind: 'file', fileId: a.file_id, fileName: a.file_name || `${a.performer ?? ''} - ${a.title ?? 'audio'}.mp3`, size: a.file_size ?? 0, source: 'telegram_audio', title: a.title, artist: a.performer, at: Date.now() });
+  });
+  bot.on('message:voice', async (ctx) => {
+    if (!(await userOf(ctx))) return;
+    const v = ctx.message.voice;
+    await askRights(ctx, { kind: 'file', fileId: v.file_id, fileName: `Голосовое ${new Date().toLocaleDateString('ru-RU')}.ogg`, size: v.file_size ?? 0, source: 'telegram_audio', title: `Голосовое ${new Date().toLocaleString('ru-RU')}`, at: Date.now() });
+  });
+  bot.on(['message:video', 'message:video_note', 'message:animation'], async (ctx) => {
+    if (!(await userOf(ctx))) return;
+    const v = ctx.message.video ?? ctx.message.video_note ?? ctx.message.animation!;
+    await askRights(ctx, { kind: 'file', fileId: v.file_id, fileName: (v as any).file_name || 'video.mp4', size: v.file_size ?? 0, source: 'telegram_video', title: ctx.message.caption?.slice(0, 200), at: Date.now() });
+  });
+  bot.on('message:document', async (ctx) => {
+    if (!(await userOf(ctx))) return;
+    const d = ctx.message.document;
+    const mime = d.mime_type ?? '';
+    const isAudio = mime.startsWith('audio/') || /\.(mp3|m4a|aac|wav|flac|ogg|opus|aiff?)$/i.test(d.file_name ?? '');
+    const isVideo = mime.startsWith('video/') || /\.(mp4|mov|webm|mkv|m4v)$/i.test(d.file_name ?? '');
+    if (!isAudio && !isVideo) return ctx.reply('Этот тип файла не поддерживается. Пришлите аудио (MP3, M4A, AAC, WAV, FLAC, OGG) или видео.');
+    await askRights(ctx, { kind: 'file', fileId: d.file_id, fileName: d.file_name || 'file', size: d.file_size ?? 0, source: isVideo ? 'telegram_video' : 'telegram_audio', at: Date.now() });
+  });
+
+  bot.callbackQuery(/^cancel:(.+)$/, async (ctx) => {
+    pending.delete(ctx.match[1]);
+    await ctx.answerCallbackQuery('Отменено');
+    await ctx.editMessageText('Отменено.').catch(() => {});
+  });
+
+  bot.callbackQuery(/^imp:(.+)$/, async (ctx) => {
+    const p = pending.get(ctx.match[1]);
+    if (!p || p.kind !== 'file') return ctx.answerCallbackQuery({ text: 'Запрос устарел, пришлите файл ещё раз', show_alert: true });
+    const u = await userOf(ctx); if (!u) return;
+    pending.delete(ctx.match[1]);
+    await ctx.answerCallbackQuery('Обрабатываю…');
+    await ctx.editMessageText('⏳ Загружаю и обрабатываю файл…').catch(() => {});
+    const tmp = path.join(config.TMP_DIR, `tg-${u.id}-${Date.now()}`);
+    await fsp.mkdir(config.TMP_DIR, { recursive: true });
+    try {
+      await checkQuota(u.id, p.size);
+      await downloadTelegramFile(bot, p.fileId, tmp);
+      await createUploadedTrack({
+        ownerId: u.id, filePath: tmp, originalName: p.fileName, source: p.source, title: p.title, artist: p.artist,
+        rightsConfirmed: true, notifyChatId: ctx.chat!.id, tgFileId: p.fileId,
+      });
+    } catch (e: any) {
+      if (!(e instanceof HttpError)) await logError('bot.import', e, { file: p.fileName }, u.id);
+      await ctx.editMessageText(`⚠️ ${e instanceof HttpError ? e.message : 'Не удалось загрузить файл. Попробуйте ещё раз или загрузите через приложение.'}`).catch(() => {});
+    } finally { await fsp.rm(tmp, { force: true }).catch(() => {}); }
+  });
+
+  // add to library
+  bot.callbackQuery(/^lib:(.+)$/, async (ctx) => {
+    const u = await userOf(ctx); if (!u) return;
+    try {
+      const t = await getTrackFor(ctx.match[1], u.id);
+      if (!canSave(t, u.id)) return ctx.answerCallbackQuery({ text: 'Владелец запретил сохранять этот трек', show_alert: true });
+      await q('INSERT INTO library_items(user_id, track_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [u.id, t.id]);
+      await ctx.answerCallbackQuery('Добавлено в библиотеку ✅');
+    } catch (e: any) { await ctx.answerCallbackQuery({ text: e.message ?? 'Ошибка', show_alert: true }); }
+  });
+
+  // choose a playlist
+  bot.callbackQuery(/^addpl:(.+)$/, async (ctx) => {
+    const u = await userOf(ctx); if (!u) return;
+    const tid = ctx.match[1];
+    const rows = await q('SELECT id, title FROM playlists WHERE owner_id=$1 ORDER BY updated_at DESC LIMIT 8', [u.id]);
+    const kb = new InlineKeyboard();
+    for (const p of rows) kb.text(`💿 ${p.title}`, `pl:${p.id}:${tid}`).row();
+    kb.text('＋ Новый плей-лист', `newpl:${tid}`);
+    await ctx.answerCallbackQuery();
+    await ctx.reply(rows.length ? 'В какой плей-лист добавить?' : 'У вас пока нет плей-листов — создадим?', { reply_markup: kb });
+  });
+  bot.callbackQuery(/^pl:([^:]+):(.+)$/, async (ctx) => {
+    const u = await userOf(ctx); if (!u) return;
+    const [, pid, tid] = ctx.match;
+    const p = await one('SELECT id, title FROM playlists WHERE id=$1 AND owner_id=$2', [pid, u.id]);
+    if (!p) return ctx.answerCallbackQuery({ text: 'Плей-лист не найден', show_alert: true });
+    try {
+      const n = await addTracks(pid, u.id, [tid]);
+      await ctx.answerCallbackQuery(n ? `Добавлено в «${p.title}»` : 'Уже есть в этом плей-листе');
+      await ctx.editMessageText(n ? `✅ Добавлено в «${p.title}»` : `Трек уже есть в «${p.title}»`, { reply_markup: appBtn('Открыть плей-лист', `/playlist/${pid}`) }).catch(() => {});
+    } catch (e: any) { await ctx.answerCallbackQuery({ text: e.message, show_alert: true }); }
+  });
+  bot.callbackQuery(/^newpl:(.+)$/, async (ctx) => {
+    const u = await userOf(ctx); if (!u) return;
+    const n = await one<{ n: number }>('SELECT count(*)::int n FROM playlists WHERE owner_id=$1', [u.id]);
+    const id = newId();
+    await q('INSERT INTO playlists(id, owner_id, title) VALUES ($1,$2,$3)', [id, u.id, `Мой плей-лист №${(n?.n ?? 0) + 1}`]);
+    try { await addTracks(id, u.id, [ctx.match[1]]); } catch { /* track may be unavailable */ }
+    await ctx.answerCallbackQuery('Плей-лист создан');
+    await ctx.editMessageText('✅ Создан новый плей-лист. Переименуйте его в приложении.', { reply_markup: appBtn('Открыть плей-лист', `/playlist/${id}`) }).catch(() => {});
+  });
+
+  // TikTok: save link as embedded bookmark
+  bot.callbackQuery(/^tt:(.+)$/, async (ctx) => {
+    const p = pending.get(ctx.match[1]);
+    if (!p || p.kind !== 'tiktok') return ctx.answerCallbackQuery({ text: 'Запрос устарел, пришлите ссылку ещё раз', show_alert: true });
+    const u = await userOf(ctx); if (!u) return;
+    try {
+      const meta = await fetchTikTokMeta(p.url);
+      if (!meta.embedUrl) throw new Error('встроенный плеер недоступен');
+      const id = newId();
+      let coverKey: string | null = null;
+      if (meta.thumbnail) {
+        try { const r = await fetch(meta.thumbnail, { signal: AbortSignal.timeout(8000) }); if (r.ok) coverKey = (await saveImage(`covers/${id}.webp`, Buffer.from(await r.arrayBuffer()))).key; } catch { /* optional */ }
+      }
+      await q(`INSERT INTO tracks(id, owner_id, title, artist, cover_key, kind, source, source_url, embed, visibility, allow_save, status)
+        VALUES ($1,$2,$3,$4,$5,'embed','tiktok_embed',$6,$7,'private',false,'ready')`,
+        [id, u.id, (meta.musicTitle || meta.title).slice(0, 200), meta.author.slice(0, 200), coverKey, p.url, { provider: 'tiktok', embed_url: meta.embedUrl, video_id: meta.videoId, author_url: meta.authorUrl }]);
+      await q('INSERT INTO library_items(user_id, track_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [u.id, id]);
+      pending.delete(ctx.match[1]);
+      await ctx.answerCallbackQuery('Сохранено');
+      await ctx.editMessageText('🔖 Ссылка сохранена в библиотеке (раздел «TikTok»), воспроизводится через официальный плеер TikTok.', { reply_markup: appBtn('Открыть', `/track/${id}`) }).catch(() => {});
+    } catch (e: any) { await ctx.answerCallbackQuery({ text: `Не удалось: ${e.message}`, show_alert: true }); }
+  });
+
+  bot.on('message:text', async (ctx) => {
+    const u = await userOf(ctx); if (!u) return;
+    const text = ctx.message.text;
+    const param = findPlatformParam(text);
+    if (param && (await handleStartParam(ctx, u, param))) return;
+    const tt = extractTikTokUrl(text);
+    if (tt) {
+      let head = '🎬 Ссылка TikTok';
+      let canEmbed = false;
+      try {
+        const m = await fetchTikTokMeta(tt);
+        head = `🎬 <b>${esc(m.title.slice(0, 200))}</b>\nАвтор: ${esc(m.author)}${m.musicTitle ? `\n♬ ${esc(m.musicTitle)}` : ''}`;
+        canEmbed = !!m.embedUrl;
+      } catch (e: any) { head = `🎬 Не удалось получить данные видео (${esc(e.message)}). Возможно, оно приватное или удалено.`; }
+      const kb = new InlineKeyboard();
+      if (canEmbed) { const key = newId(); pending.set(key, { kind: 'tiktok', url: tt, at: Date.now() }); kb.text('🔖 Сохранить ссылку', `tt:${key}`).row(); }
+      kb.add(...(appBtn('⬆️ Загрузить своё видео', '/upload').inline_keyboard[0]));
+      return ctx.reply(`${head}\n\nℹ️ ${TIKTOK_EXPLANATION}`, { parse_mode: 'HTML', reply_markup: kb });
+    }
+    if (text.startsWith('/')) return ctx.reply('Неизвестная команда. /help — список команд.');
+    await ctx.reply('Пришлите аудиофайл, видео, ссылку TikTok или ссылку на трек — или откройте приложение.', { reply_markup: appBtn('🎧 Открыть', '/') });
+  });
+
+  // Inline mode: @bot <query> — share your tracks into any chat
+  bot.on('inline_query', async (ctx) => {
+    const u = await upsertTgUser({ id: ctx.from.id, first_name: ctx.from.first_name, last_name: ctx.from.last_name, username: ctx.from.username });
+    if (u.is_banned) return ctx.answerInlineQuery([], { cache_time: 60 });
+    const term = `%${ctx.inlineQuery.query.trim().toLowerCase()}%`;
+    const rows = await q<TrackRow>(`SELECT t.* FROM tracks t WHERE t.status='ready' AND t.kind='audio' AND t.visibility <> 'private'
+      AND (t.owner_id=$1 OR EXISTS (SELECT 1 FROM library_items li WHERE li.user_id=$1 AND li.track_id=t.id))
+      AND (lower(t.title) LIKE $2 OR lower(t.artist) LIKE $2) ORDER BY t.play_count DESC LIMIT 20`, [u.id, term]);
+    const results: InlineQueryResultArticle[] = rows.map((t) => {
+      const links = shareLinks('track', t.id);
+      const thumb = config.PUBLIC_API_URL ? coverUrl(t.cover_key) : null;
+      return {
+        type: 'article', id: t.id, title: t.title, description: `${t.artist} · ${fmtDur(t.duration_ms)}`,
+        ...(thumb ? { thumbnail_url: thumb } : {}),
+        input_message_content: { message_text: `🎵 <b>${esc(t.title)}</b> — ${esc(t.artist)}\n${links.telegram}`, parse_mode: 'HTML' },
+        reply_markup: new InlineKeyboard().url('▶️ Слушать', links.telegram),
+      };
+    });
+    await ctx.answerInlineQuery(results, { cache_time: 10, is_personal: true, button: { text: 'Только треки «по ссылке» и публичные', start_parameter: 'help' } });
+  });
+
+  return bot;
+}
+
+export async function setupBotProfile(bot: Bot) {
+  await bot.api.setMyCommands([
+    { command: 'music', description: 'Открыть музыкальную платформу' },
+    { command: 'library', description: 'Моя библиотека' },
+    { command: 'playlists', description: 'Мои плей-листы' },
+    { command: 'favorites', description: 'Избранное' },
+    { command: 'history', description: 'История прослушивания' },
+    { command: 'upload', description: 'Добавить музыку' },
+    { command: 'profile', description: 'Профиль' },
+    { command: 'login', description: 'Вход с компьютера' },
+    { command: 'help', description: 'Помощь' },
+  ]);
+  if (canUseWebAppButtons()) await bot.api.setChatMenuButton({ menu_button: { type: 'web_app', text: 'Музыка', web_app: { url: webAppUrl('/') } } });
+}
