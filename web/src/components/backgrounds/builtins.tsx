@@ -179,3 +179,151 @@ export function MediaBg({ kind, url, poster, paused }: BgProps & { kind: 'video'
     </div>
   );
 }
+
+// ---------------------------------------------------------------- moody set (chosen by the owner)
+const rnd = Math.random;
+
+/** 10. Сакура ночью — pink petals drifting through the dark; they fall faster with the music. */
+export function SakuraBg({ paused, preview }: BgProps) {
+  const [petals] = useState(() => Array.from({ length: preview ? 28 : 70 }, () => ({ x: rnd(), y: rnd(), s: 0.4 + rnd() * 0.8, a: rnd() * 6.28, r: 3 + rnd() * 5, z: 0.4 + rnd() * 0.6 })));
+  const ref = useCanvasLoop((c, w, h, t, lvl) => {
+    c.fillStyle = '#07040a'; c.fillRect(0, 0, w, h);
+    const g = c.createRadialGradient(w * 0.2, h * 0.15, 0, w * 0.2, h * 0.15, Math.max(w, h) * 0.75);
+    g.addColorStop(0, `rgba(255,170,200,${0.22 + lvl * 0.15})`); g.addColorStop(1, 'rgba(0,0,0,0)');
+    c.fillStyle = g; c.fillRect(0, 0, w, h);
+    const sp = (preview ? 0.0012 : 0.0016) * (1 + lvl * 1.5);
+    for (const p of petals) {
+      p.y += p.s * sp * p.z * 1.6; p.x += (Math.sin(t * 1.2 + p.a) * 0.0006 + 0.0004) * p.z; p.a += 0.02;
+      if (p.y > 1.05) { p.y = -0.05; p.x = rnd(); } if (p.x > 1.05) p.x = -0.05;
+      c.save(); c.translate(p.x * w, p.y * h); c.rotate(p.a); c.scale(1, 0.5 + 0.3 * Math.sin(p.a * 2));
+      c.beginPath(); c.arc(0, 0, p.r * p.z * (preview ? 0.7 : 1), 0, 6.283);
+      c.fillStyle = `rgba(255,${180 + p.z * 30},${200 + p.z * 25},${0.45 + p.z * 0.45})`; c.fill(); c.restore();
+    }
+  }, { fps: preview ? 24 : 40, paused });
+  return <canvas ref={ref} className="absolute inset-0 h-full w-full bg-[#07040a]" />;
+}
+
+/** 11. Звёздные треки — the night sky slowly turns above dark grass; spins faster on loud parts. */
+export function StarTrailsBg({ paused, preview }: BgProps) {
+  const [st] = useState(() => ({ stars: Array.from({ length: preview ? 160 : 420 }, () => ({ r: rnd(), a: rnd() * 6.283, b: 0.3 + rnd() * 0.7 })), rot: 0 }));
+  const ref = useCanvasLoop((c, w, h, t, lvl) => {
+    c.fillStyle = 'rgba(4,44,70,0.16)'; c.fillRect(0, 0, w, h); // low alpha keeps trails
+    st.rot += 0.0022 * (1 + lvl * 2.5);
+    const cx = w * 0.55, cy = h * 1.1, R = Math.hypot(w, h) * 1.1;
+    for (const s of st.stars) {
+      const a = s.a + st.rot; const x = cx + Math.cos(a) * s.r * R, y = cy + Math.sin(a) * s.r * R;
+      if (x < -2 || x > w + 2 || y < -2 || y > h + 2) continue;
+      c.fillStyle = `rgba(220,240,255,${s.b})`; c.fillRect(x, y, 1.6, 1.6);
+    }
+    c.fillStyle = '#020a10';
+    const n = Math.ceil(w / 16);
+    for (let k = 0; k <= n; k++) {
+      const x = k * 16, hh = (preview ? 18 : 40) + ((k * 37) % 40) + Math.sin(t * 0.8 + k) * 4;
+      c.beginPath(); c.moveTo(x - 2, h); c.quadraticCurveTo(x + 4, h - hh * 0.6, x + 9 + Math.sin(t + k) * 3, h - hh); c.lineTo(x + 14, h); c.fill();
+    }
+  }, { fps: preview ? 24 : 40, paused });
+  return <canvas ref={ref} className="absolute inset-0 h-full w-full bg-[#042c46]" />;
+}
+
+/** Shared film grain: a small noise tile re-generated a few times a second and repeated (cheap on phones). */
+function useGrain() {
+  const [g] = useState(() => {
+    if (typeof document === 'undefined') return null;
+    const cv = document.createElement('canvas'); cv.width = cv.height = 128;
+    return { cv, ctx: cv.getContext('2d')!, last: 0 };
+  });
+  return (c: CanvasRenderingContext2D, w: number, h: number, strength: number) => {
+    if (!g) return;
+    const now = performance.now();
+    if (now - g.last > 90) {
+      g.last = now; const img = g.ctx.createImageData(128, 128);
+      for (let i = 0; i < img.data.length; i += 4) { const v = rnd() * 255; img.data[i] = img.data[i + 1] = img.data[i + 2] = v; img.data[i + 3] = rnd() < 0.5 ? strength * 255 : 0; }
+      g.ctx.putImageData(img, 0, 0);
+    }
+    const pat = c.createPattern(g.cv, 'repeat'); if (!pat) return;
+    c.save(); c.translate(rnd() * 128, rnd() * 128); c.fillStyle = pat; c.fillRect(-128, -128, w + 256, h + 256); c.restore();
+  };
+}
+
+/** 12. Пепел — slow grey ash falling through grain, monochrome. */
+export function AshBg({ paused, preview }: BgProps) {
+  const grain = useGrain();
+  const [flakes] = useState(() => Array.from({ length: preview ? 50 : 130 }, () => ({ x: rnd(), y: rnd(), s: 0.2 + rnd() * 0.8, r: 0.6 + rnd() * 2.2, p: rnd() * 6.283 })));
+  const ref = useCanvasLoop((c, w, h, t) => {
+    c.fillStyle = '#0c0c0c'; c.fillRect(0, 0, w, h);
+    const g = c.createRadialGradient(w * 0.5, 0, 0, w * 0.5, 0, h); g.addColorStop(0, 'rgba(255,255,255,0.07)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+    c.fillStyle = g; c.fillRect(0, 0, w, h);
+    for (const f of flakes) {
+      f.y += f.s * 0.0011; if (f.y > 1.02) { f.y = -0.02; f.x = rnd(); }
+      const x = (f.x + Math.sin(t * 0.5 + f.p) * 0.015) * w;
+      c.fillStyle = `rgba(180,180,180,${0.35 + f.s * 0.45})`; c.beginPath(); c.arc(x, f.y * h, f.r, 0, 6.283); c.fill();
+    }
+    grain(c, w, h, 0.07);
+  }, { fps: preview ? 24 : 30, paused });
+  return <canvas ref={ref} className="absolute inset-0 h-full w-full bg-[#0c0c0c]" />;
+}
+
+/** 13. Старая плёнка — grain, scratches, flicker and a heavy vignette. */
+export function FilmBg({ paused, preview }: BgProps) {
+  const grain = useGrain();
+  const ref = useCanvasLoop((c, w, h) => {
+    const fl = 0.78 + rnd() * 0.12;
+    c.fillStyle = `rgb(${Math.round(42 * fl)},${Math.round(37 * fl)},${Math.round(33 * fl)})`; c.fillRect(0, 0, w, h);
+    grain(c, w, h, 0.16);
+    c.strokeStyle = 'rgba(255,255,255,0.22)'; c.lineWidth = 1;
+    for (let k = 0; k < 3; k++) if (rnd() < 0.55) { const x = rnd() * w; c.beginPath(); c.moveTo(x, 0); c.lineTo(x + rnd() * 6 - 3, h); c.stroke(); }
+    if (rnd() < 0.04) { c.fillStyle = 'rgba(0,0,0,0.6)'; c.beginPath(); c.arc(rnd() * w, rnd() * h, 2 + rnd() * 6, 0, 6.283); c.fill(); }
+    const v = c.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.2, w / 2, h / 2, Math.max(w, h) * 0.75);
+    v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,0.88)'); c.fillStyle = v; c.fillRect(0, 0, w, h);
+  }, { fps: preview ? 18 : 24, paused });
+  return <canvas ref={ref} className="absolute inset-0 h-full w-full bg-[#2a2521]" />;
+}
+
+/** 14. Красная луна — a lone silhouette under a blood moon that glows with the music; fog drifts by. */
+export function RedMoonBg({ paused, preview }: BgProps) {
+  const [fog] = useState(() => Array.from({ length: 6 }, (_, i) => ({ x: rnd(), y: 0.72 + i * 0.045, w: 0.4 + rnd() * 0.5, s: 0.00025 + rnd() * 0.0004 })));
+  const ref = useCanvasLoop((c, w, h, t, lvl) => {
+    c.fillStyle = '#08030a'; c.fillRect(0, 0, w, h);
+    const mx = w * 0.66, my = h * 0.3, mr = Math.min(w, h) * (preview ? 0.17 : 0.13);
+    const glow = c.createRadialGradient(mx, my, mr * 0.8, mx, my, mr * (3.2 + lvl * 1.5));
+    glow.addColorStop(0, `rgba(255,48,72,${0.35 + lvl * 0.3})`); glow.addColorStop(1, 'rgba(255,48,72,0)');
+    c.fillStyle = glow; c.fillRect(0, 0, w, h);
+    const moon = c.createRadialGradient(mx - mr * 0.3, my - mr * 0.3, mr * 0.1, mx, my, mr);
+    moon.addColorStop(0, '#e0283f'); moon.addColorStop(1, '#8e0f22');
+    c.fillStyle = moon; c.beginPath(); c.arc(mx, my, mr * (1 + lvl * 0.04), 0, 6.283); c.fill();
+    // ground + silhouette
+    c.fillStyle = '#000'; c.fillRect(0, h * 0.9, w, h * 0.1);
+    const sx = w * 0.3, sh = h * (preview ? 0.22 : 0.17), base = h * 0.9;
+    c.beginPath(); c.ellipse(sx, base - sh * 0.82, sh * 0.11, sh * 0.15, 0, 0, 6.283); c.fill();
+    c.beginPath(); c.moveTo(sx - sh * 0.24, base); c.quadraticCurveTo(sx - sh * 0.2, base - sh * 0.72, sx, base - sh * 0.7); c.quadraticCurveTo(sx + sh * 0.2, base - sh * 0.72, sx + sh * 0.24, base); c.fill();
+    for (const f of fog) {
+      f.x += f.s; if (f.x > 1 + f.w) f.x = -f.w;
+      const fx = f.x * w, fy = f.y * h, fw = f.w * w;
+      const fg = c.createRadialGradient(fx, fy, 0, fx, fy, fw / 2); fg.addColorStop(0, 'rgba(130,90,100,0.16)'); fg.addColorStop(1, 'rgba(0,0,0,0)');
+      c.fillStyle = fg; c.fillRect(fx - fw, fy - fw / 2, fw * 2, fw);
+    }
+  }, { fps: preview ? 24 : 30, paused });
+  return <canvas ref={ref} className="absolute inset-0 h-full w-full bg-[#08030a]" />;
+}
+
+/** 15. Глитч — monochrome interference with red channel shifts that spike on beats. */
+export function GlitchBg({ paused, preview }: BgProps) {
+  const grain = useGrain();
+  const ref = useCanvasLoop((c, w, h, t, lvl) => {
+    c.fillStyle = '#0a0a0a'; c.fillRect(0, 0, w, h);
+    for (let k = 0; k < 18; k++) { const y = (k * (h / 14) + t * 50) % h; c.fillStyle = `rgba(255,255,255,${0.03 + rnd() * 0.05})`; c.fillRect(0, y, w, 2); }
+    if (rnd() < 0.12 + lvl * 0.5) {
+      const y = rnd() * h, bh = 6 + rnd() * h * 0.08;
+      c.fillStyle = 'rgba(220,30,50,0.55)'; c.fillRect(rnd() * 40 - 20, y, w, bh * 0.4);
+      c.fillStyle = 'rgba(255,255,255,0.14)'; c.fillRect(rnd() * 30 - 15, y + bh * 0.4, w, bh * 0.6);
+    }
+    const size = Math.round(Math.min(w, h) * (preview ? 0.16 : 0.12));
+    c.font = `600 ${size}px "Unbounded Variable", sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle';
+    const o = Math.sin(t * 9) * 2 + (rnd() < 0.1 + lvl * 0.3 ? rnd() * 10 - 5 : 0);
+    c.fillStyle = 'rgba(220,30,50,0.75)'; c.fillText('1000-7', w / 2 + o + 3, h * 0.42);
+    c.fillStyle = 'rgba(80,220,255,0.35)'; c.fillText('1000-7', w / 2 - o - 2, h * 0.42);
+    c.fillStyle = 'rgba(230,230,230,0.9)'; c.fillText('1000-7', w / 2, h * 0.42);
+    grain(c, w, h, 0.1);
+  }, { fps: preview ? 20 : 30, paused });
+  return <canvas ref={ref} className="absolute inset-0 h-full w-full bg-[#0a0a0a]" />;
+}

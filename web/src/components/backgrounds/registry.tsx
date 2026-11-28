@@ -1,7 +1,7 @@
 'use client';
 import type { ComponentType } from 'react';
 import { useApi } from '@/lib/api';
-import { AuroraBg, CoverBg, EmberBg, MediaBg, PulseBg, RainBg, SilkBg, StardustBg, StillBg, VinylBg } from './builtins';
+import { AuroraBg, CoverBg, EmberBg, MediaBg, PulseBg, RainBg, SilkBg, StardustBg, StillBg, VinylBg, SakuraBg, StarTrailsBg, AshBg, FilmBg, RedMoonBg, GlitchBg } from './builtins';
 import type { BgProps } from './useLoop';
 
 export interface BgDef { id: string; title: string; hint: string; reactive?: boolean; Component: ComponentType<BgProps> }
@@ -14,6 +14,12 @@ export const BUILTIN: BgDef[] = [
   { id: 'stardust', title: 'Звёздная пыль', hint: 'Искры растут под басы', reactive: true, Component: StardustBg },
   { id: 'rain', title: 'Неоновый дождь', hint: 'Ускоряется в такт', reactive: true, Component: RainBg },
   { id: 'vinyl', title: 'Винил', hint: 'Пластинка крутится, пока играет', reactive: true, Component: VinylBg },
+  { id: 'sakura', title: 'Сакура ночью', hint: 'Лепестки падают в темноте', reactive: true, Component: SakuraBg },
+  { id: 'startrails', title: 'Звёздные треки', hint: 'Небо вращается над травой', reactive: true, Component: StarTrailsBg },
+  { id: 'redmoon', title: 'Красная луна', hint: 'Силуэт под кровавой луной', reactive: true, Component: RedMoonBg },
+  { id: 'glitch', title: 'Глитч', hint: 'Помехи с красным сдвигом', reactive: true, Component: GlitchBg },
+  { id: 'ash', title: 'Пепел', hint: 'Медленный серый снег и зерно', Component: AshBg },
+  { id: 'film', title: 'Старая плёнка', hint: 'Царапины, мерцание, виньетка', Component: FilmBg },
   { id: 'silk', title: 'Шёлк', hint: 'Медленный жидкий градиент', Component: SilkBg },
   { id: 'still', title: 'Тихий', hint: 'Без анимации, бережёт батарею', Component: StillBg },
 ];
