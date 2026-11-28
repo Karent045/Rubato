@@ -67,7 +67,7 @@ export function MiniPlayer() {
                 </button>
                 <button onClick={() => { setPanel('queue'); setFull(true); }} className="btn-icon h-10 w-10" aria-label="Очередь"><ListMusic className="h-5 w-5" /></button>
                 <button onClick={() => open({ type: 'sleep' })} className="btn-icon h-10 w-10 text-xs font-bold" aria-label="Таймер сна">Zz</button>
-                <VolumeControl className="w-36" />
+                <VolumeControl compact className="w-52" />
               </div>
             </div>
           </motion.div>

@@ -169,40 +169,46 @@ export function StillBg() {
 
 /**
  * Custom background: a looped muted video, a GIF converted to video, or an image with slow drift.
- * Graded to the app's burgundy palette (tint + vignette) and gently "breathing" with the music:
- * only transform/opacity change, so it stays smooth on phones.
+ * Kept deliberately light for phones (Telegram's WebView on iPhone is killed when the GPU is
+ * overloaded, which shows as a white screen): no blend modes, no per-frame transforms of the video.
+ * The burgundy grade is plain semi-transparent gradients; only a small glow reacts to the music.
+ * If the file fails (e.g. the signed link expired), it falls back to the poster and refreshes links.
  */
 export function MediaBg({ kind, url, poster, paused, preview }: BgProps & { kind: 'video' | 'image'; url: string; poster?: string | null }) {
-  const media = useRef<HTMLDivElement>(null);
   const glow = useRef<HTMLDivElement>(null);
   const vid = useRef<HTMLVideoElement | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => { setFailed(false); }, [url]);
+  useEffect(() => {
+    const v = vid.current; if (!v) return;
+    v.muted = true; v.volume = 0;
+    if (paused) v.pause(); else v.play().catch(() => {});
+  }, [paused, url, failed]);
   useEffect(() => {
     if (preview || paused) return;
-    let raf = 0; let last = 0; let lv = 0;
+    let raf = 0, last = 0, lv = 0;
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop);
-      if (now - last < 33 || document.hidden) return; last = now;
-      lv += (musicLevel() - lv) * 0.25;
-      if (media.current) media.current.style.transform = `scale(${(1.06 + lv * 0.05).toFixed(4)})`;
-      if (glow.current) glow.current.style.opacity = (0.25 + lv * 0.6).toFixed(3);
+      if (now - last < 66 || document.hidden) return; last = now;           // ~15 fps is plenty for a glow
+      lv += (musicLevel() - lv) * 0.35;
+      if (glow.current) glow.current.style.opacity = (0.2 + lv * 0.55).toFixed(2);
     };
     raf = requestAnimationFrame(loop);
-    const vis = () => { const v = vid.current; if (!v) return; document.hidden ? v.pause() : v.play().catch(() => {}); };
+    const vis = () => { const v = vid.current; if (!v) return; if (document.hidden) v.pause(); else if (!paused) v.play().catch(() => {}); };
     document.addEventListener('visibilitychange', vis);
     return () => { cancelAnimationFrame(raf); document.removeEventListener('visibilitychange', vis); };
   }, [paused, preview]);
+  const onError = () => { setFailed(true); import('@/lib/api').then(({ mutate }) => { mutate('/api/me/backgrounds'); mutate('/api/backgrounds'); }); };
+  // previews (Appearance tiles) never decode video: the poster is enough and saves the GPU
+  const showPoster = kind === 'image' || failed || (preview && !!poster);
   return (
     <div className="absolute inset-0 overflow-hidden bg-[#0a0507]">
-      <div ref={media} className="absolute inset-0" style={{ transform: 'scale(1.06)', willChange: preview ? undefined : 'transform' }}>
-        {kind === 'image'
-          ? <img src={url} alt="" className="absolute inset-0 h-full w-full object-cover" style={{ animation: paused ? undefined : 'kenburns 50s ease-in-out infinite alternate' }} />
-          : <video key={url} src={url} poster={poster ?? undefined} className="absolute inset-0 h-full w-full object-cover" muted loop playsInline autoPlay={!paused} preload="auto" disablePictureInPicture
-              ref={(v) => { vid.current = v; if (!v) return; v.muted = true; v.volume = 0; paused ? v.pause() : v.play().catch(() => {}); }} />}
-      </div>
-      {/* burgundy grade + vignette so any clip matches the app */}
-      <div className="absolute inset-0 mix-blend-soft-light" style={{ background: 'linear-gradient(160deg, rgba(255,77,109,.35), rgba(70,8,24,.55))' }} />
-      <div className="absolute inset-0" style={{ background: 'radial-gradient(120% 90% at 50% 40%, transparent 45%, rgba(10,5,7,.75) 100%)' }} />
-      <div ref={glow} className="absolute inset-0 mix-blend-screen" style={{ opacity: 0.25, background: 'radial-gradient(60% 45% at 50% 100%, rgba(255,77,109,.35), transparent 70%)' }} />
+      {showPoster
+        ? (kind === 'image' || poster) && <img src={kind === 'image' ? url : poster!} alt="" className="absolute inset-0 h-full w-full object-cover" style={{ animation: paused || failed ? undefined : 'kenburns 50s ease-in-out infinite alternate' }} onError={() => setFailed(true)} />
+        : <video key={url} ref={vid} src={url} poster={poster ?? undefined} className="absolute inset-0 h-full w-full object-cover" muted loop playsInline autoPlay={!paused} preload="auto" disablePictureInPicture onError={onError} />}
+      <div className="absolute inset-0" style={{ background: 'linear-gradient(160deg, rgba(255,77,109,0.16), rgba(60,6,20,0.42))' }} />
+      <div className="absolute inset-0" style={{ background: 'radial-gradient(120% 90% at 50% 40%, transparent 45%, rgba(10,5,7,0.72) 100%)' }} />
+      {!preview && <div ref={glow} className="absolute inset-0" style={{ opacity: 0.2, background: 'radial-gradient(60% 40% at 50% 100%, rgba(255,77,109,0.35), transparent 70%)' }} />}
       <div className="absolute inset-x-0 bottom-0 h-1/3 bg-gradient-to-t from-[#0a0507]/80 to-transparent" />
     </div>
   );

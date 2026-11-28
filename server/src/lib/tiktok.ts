@@ -39,3 +39,15 @@ export const TIKTOK_EXPLANATION =
   'Аудио из TikTok по ссылке извлечь нельзя: музыка в TikTok защищена правами авторов и условиями платформы. ' +
   'Я сохранил ссылку — её можно слушать через официальный встроенный плеер TikTok. ' +
   'Если у вас есть права на звук (например, это ваше видео), отправьте сам видеофайл или аудио — я извлеку дорожку и добавлю в библиотеку.';
+
+/**
+ * What to look for on SoundCloud for a TikTok video: the sound name TikTok shows (after ♬),
+ * without "original sound" noise; otherwise the caption without hashtags/mentions.
+ */
+export function tiktokSoundQuery(m: TikTokMeta): string | null {
+  let q = (m.musicTitle ?? '').replace(/\b(original sound|оригинальный звук|son original|sonido original)\b\s*[-–—]?\s*/gi, '').trim();
+  if (!q || q.length < 3) q = m.title.replace(/♬.*$/, '');
+  q = q.replace(/[#@][\p{L}\p{N}_.]+/gu, ' ').replace(/\p{Extended_Pictographic}/gu, ' ').replace(/\s+/g, ' ').trim();
+  if (q.length < 3) return null;
+  return q.slice(0, 80);
+}

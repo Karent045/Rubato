@@ -100,7 +100,9 @@ export async function computePeaks(input: string, count = 120): Promise<number[]
 /** Animated background: muted, ≤30 s, ≤1280 px, H.264 (plays inline everywhere incl. iOS) + poster frame. */
 export async function transcodeBackground(input: string, outMp4: string, posterPng: string) {
   await run(config.FFMPEG_PATH, ['-y', '-hide_banner', '-i', input, '-t', '30', '-an', '-sn',
-    '-vf', "scale='min(1280,iw)':-2:flags=lanczos,fps=30,format=yuv420p", '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '27',
+    // light for phones: longest side ≤ 960 px, easy-to-decode H.264 (Main profile, fastdecode), keyframe every 2 s
+    '-vf', "scale='if(gt(iw,ih),min(960,iw),-2)':'if(gt(iw,ih),-2,min(960,ih))':flags=lanczos,fps=30,format=yuv420p",
+    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '28', '-profile:v', 'main', '-tune', 'fastdecode', '-g', '60',
     '-movflags', '+faststart', '-map_metadata', '-1', outMp4], 5 * 60_000);
   await run(config.FFMPEG_PATH, ['-y', '-hide_banner', '-i', outMp4, '-frames:v', '1', posterPng], 60_000);
 }

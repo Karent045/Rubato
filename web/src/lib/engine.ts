@@ -165,7 +165,8 @@ class Engine {
     if ('mediaSession' in navigator) try { navigator.mediaSession.setPositionState?.({ duration: a.duration || 0, position: ms / 1000, playbackRate: 1 }); } catch { /* */ }
   }
 
-  private targetVolume() { const s = usePlayer.getState(); return s.muted ? 0 : s.volume; }
+  // the slider is perceptual (loudness), the element gain is its square: fine control at low volume
+  private targetVolume() { const s = usePlayer.getState(); return s.muted ? 0 : Math.min(1, s.volume * s.volume); }
   private applyVolume() { if (!this.fadingTo) for (const e of this.els) e.volume = this.targetVolume(); }
 
   /** Crossfade (not on iOS: Safari ignores element.volume). */

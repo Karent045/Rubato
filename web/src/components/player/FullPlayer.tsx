@@ -131,7 +131,7 @@ function FullPlayerInner() {
               <button onClick={share} className="btn-icon" aria-label="Поделиться"><Share2 className="h-5 w-5" /></button>
               <button onClick={() => { setPanel(panel === 'queue' ? null : 'queue'); haptic('select'); }} className={clsx('btn-icon', panel === 'queue' && 'text-ember bg-ember/10')} aria-label="Очередь"><ListMusic className="h-5 w-5" /></button>
             </div>
-            <VolumeControl className="mt-3 hidden sm:flex max-w-xs mx-auto w-full" />
+            <VolumeControl className="mt-3 mx-auto w-full max-w-sm" />
           </div>
 
           {/* right column on desktop: lyrics / queue */}

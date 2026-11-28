@@ -625,3 +625,13 @@ test('mandatory channel subscription: API closed until subscribed, /api/me tells
     (Api.prototype as any).getChatMember = orig;
   }
 });
+
+test('tiktok: sound name → SoundCloud query (no video is ever stored)', async () => {
+  const { tiktokSoundQuery } = await import('../src/lib/tiktok.js');
+  const base = { url: 'https://www.tiktok.com/@a/video/1', author: 'a' };
+  assert.equal(tiktokSoundQuery({ ...base, title: 'вайб 🔥 #edit #fyp ♬ Тюльпан - Rem Digga', musicTitle: 'Тюльпан - Rem Digga' }), 'Тюльпан - Rem Digga');
+  assert.equal(tiktokSoundQuery({ ...base, title: 'x ♬ original sound - Bodya', musicTitle: 'original sound - Bodya' }), 'Bodya');
+  assert.equal(tiktokSoundQuery({ ...base, title: 'Night drive 🌙 #phonk @user', musicTitle: undefined }), 'Night drive');
+  assert.equal(tiktokSoundQuery({ ...base, title: '#fyp 🔥', musicTitle: undefined }), null);
+  assert.equal((await api(A)('POST', '/api/tiktok/sound', { url: 'https://example.com/x' })).status, 400);
+});

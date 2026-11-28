@@ -18,6 +18,7 @@ import { fetchTikTokMeta, isTikTokUrl, TIKTOK_EXPLANATION } from '../lib/tiktok.
 import { fetchSoundCloudMeta, extractSoundCloudUrl } from '../lib/soundcloud.js';
 import { MOOD_IDS } from '../lib/moods.js';
 import { linkVisibility, type TrackRow } from '../lib/access.js';
+import { tiktokSoundQuery } from '../lib/tiktok.js';
 import { soundCloudSearchEnabled, searchSoundCloud, getSoundCloudTrack, toResult, type ScApiTrack } from '../lib/soundcloud-api.js';
 import { logError } from '../lib/log.js';
 
@@ -186,6 +187,17 @@ export default async function uploadRoutes(app: FastifyInstance) {
     if (!link) throw badRequest('Это не ссылка на SoundCloud');
     reply.status(201);
     return serializeTrack((await saveSoundCloudTrack(uid(req), link))!, uid(req));
+  });
+
+  // TikTok link → find the same sound on SoundCloud (played as a normal track in our player)
+  app.post('/api/tiktok/sound', { preHandler: requireUser, config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (req) => {
+    const b = z.object({ url: z.string().url().max(500) }).parse(req.body);
+    if (!isTikTokUrl(b.url)) throw badRequest('Это не ссылка на TikTok');
+    let meta;
+    try { meta = await fetchTikTokMeta(b.url); } catch (e: any) { throw badRequest(`TikTok не вернул данные: ${e.message}`); }
+    const query = tiktokSoundQuery(meta);
+    const items = query && soundCloudSearchEnabled() ? await searchSoundCloud(query, 8).catch(() => []) : [];
+    return { title: meta.title, author: meta.author, thumbnail: meta.thumbnail ?? null, sound: meta.musicTitle ?? null, query, items: items.slice(0, 6) };
   });
 
   // Save a TikTok link as an embedded entry (played via TikTok's official player)

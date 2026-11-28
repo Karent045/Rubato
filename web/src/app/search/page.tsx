@@ -13,6 +13,8 @@ interface Result { tracks: Track[]; artists: { name: string; tracks: number; cov
 
 export default function SearchPage() {
   const [q, setQ] = useState(''); const [dq, setDq] = useState('');
+  // /search?q=… (links from the bot) — read after mount to keep hydration identical
+  useEffect(() => { const v = new URLSearchParams(location.search).get('q'); if (v) { setQ(v); setDq(v.trim()); } }, []);
   useEffect(() => { const t = setTimeout(() => setDq(q.trim()), 350); return () => clearTimeout(t); }, [q]);
   const { data, loading } = useApi<Result>(dq ? `/api/search?q=${encodeURIComponent(dq)}` : null);
   const hist = useApi<{ items: { id: number; query: string }[] }>('/api/search/history');

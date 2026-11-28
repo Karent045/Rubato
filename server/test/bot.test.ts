@@ -87,12 +87,12 @@ test('platform link in chat opens the right track; private tracks are protected'
   assert.match(last('sendMessage').text, /приватная/);
 });
 
-test('TikTok link: explanation, no audio download, upload alternative offered', async () => {
+test('TikTok link: never downloads anything from TikTok — looks the sound up on SoundCloud instead', async () => {
+  const before = calls.length;
   await msg({ text: 'https://www.tiktok.com/@someone/video/7234567890123456789' });
   const p = last('sendMessage');
-  assert.match(p.text, /извлечь нельзя/);
-  const buttons = p.reply_markup.inline_keyboard.flat();
-  assert.ok(buttons.some((b: any) => b.web_app?.url?.endsWith('/upload')));
+  assert.match(p.text, /TikTok/);
+  assert.ok(!calls.slice(before).some((c) => c.method === 'getFile'), 'no file is fetched');
 });
 
 test('commands: /library /playlists /favorites /history /profile /login /help', async () => {

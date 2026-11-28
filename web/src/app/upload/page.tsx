@@ -10,6 +10,7 @@ import { usePlayer } from '@/store/player';
 import { Cover, PageTitle, Segmented, Spinner, Toggle } from '@/components/ui';
 import { Field, MoodPicker, VisibilityPicker } from '@/components/Sheets';
 import { fmtBytes } from '@/lib/format';
+import { SoundCloudResults } from '@/components/SoundCloudResults';
 import { haptic } from '@/lib/telegram';
 import type { Playlist, Track, Visibility } from '@/lib/types';
 
@@ -20,8 +21,8 @@ export default function UploadPage() {
   const { data: cfg } = useApi<{ bot_username: string; max_upload_mb: number; uploads_enabled: boolean }>('/api/config');
   return (
     <div className="mx-auto max-w-3xl">
-      <PageTitle title="Добавить музыку" subtitle="Аудио, ваше видео, ссылка SoundCloud или TikTok" />
-      <div className="mb-5"><Segmented value={tab} onChange={setTab} options={[{ value: 'file', label: 'Файл или видео' }, { value: 'soundcloud', label: 'SoundCloud' }, { value: 'tiktok', label: 'TikTok' }]} /></div>
+      <PageTitle title="Добавить музыку" subtitle="Аудио, ваше видео, ссылка SoundCloud или звук из TikTok" />
+      <div className="mb-5"><Segmented value={tab} onChange={setTab} options={[{ value: 'file', label: 'Файл или видео' }, { value: 'soundcloud', label: 'SoundCloud' }, { value: 'tiktok', label: 'Звук из TikTok' }]} /></div>
       {cfg && !cfg.uploads_enabled && <div className="mb-4 rounded-2xl bg-ember/10 p-4 text-sm text-ember-200">Загрузка временно отключена администратором.</div>}
       {tab === 'file' ? <FileUpload maxMb={cfg?.max_upload_mb ?? 100} /> : tab === 'soundcloud' ? <SoundCloud /> : <TikTok onUseFile={() => setTab('file')} />}
       {cfg && (
@@ -182,45 +183,37 @@ function UploadResult({ t, onAnother }: { t: Track; onAnother: () => void }) {
   );
 }
 
-interface Resolve { ok: boolean; meta: { title: string; author: string; thumbnail?: string; musicTitle?: string; embedUrl?: string } | null; explanation: string; can_embed: boolean; can_extract_audio: boolean }
+interface TtSound { title: string; author: string; thumbnail: string | null; sound: string | null; query: string | null; items: unknown[] }
 
+/** TikTok link → the same sound found on SoundCloud, added as a normal track (no video). */
 function TikTok({ onUseFile }: { onUseFile: () => void }) {
   const [url, setUrl] = useState('');
   const [busy, setBusy] = useState(false);
-  const [res, setRes] = useState<Resolve | null>(null);
-  const [saved, setSaved] = useState<Track | null>(null);
+  const [res, setRes] = useState<TtSound | null>(null);
   const check = async () => {
-    setBusy(true); setRes(null); setSaved(null);
-    try { setRes(await api<Resolve>('/api/tiktok/resolve', { body: { url: url.trim() } })); } catch (e) { toastError(e); } finally { setBusy(false); }
-  };
-  const save = async () => {
-    setBusy(true);
-    try { const t = await api<Track>('/api/tiktok/save', { body: { url: url.trim() } }); setSaved(t); invalidate('/api/library'); toast('Ссылка сохранена в библиотеке'); } catch (e) { toastError(e); } finally { setBusy(false); }
+    setBusy(true); setRes(null);
+    try { setRes(await api<TtSound>('/api/tiktok/sound', { body: { url: url.trim() } })); } catch (e) { toastError(e); } finally { setBusy(false); }
   };
   return (
     <div className="space-y-4">
       <div className="glass rounded-[28px] p-5 sm:p-6">
         <Field label="Ссылка на видео TikTok">
           <div className="flex gap-2">
-            <div className="relative flex-1"><LinkIcon className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-fog-500" /><input className="input pl-11" inputMode="url" placeholder="https://www.tiktok.com/@…/video/…" value={url} onChange={(e) => setUrl(e.target.value)} /></div>
-            <button disabled={busy || !/tiktok\.com\//i.test(url)} onClick={check} className="btn-primary h-12">{busy && !res ? <Spinner className="h-5 w-5 text-white" /> : 'Проверить'}</button>
+            <div className="relative flex-1"><LinkIcon className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-fog-500" /><input className="input pl-11" inputMode="url" placeholder="https://www.tiktok.com/@…/video/…" value={url} onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && check()} /></div>
+            <button disabled={busy || !/tiktok\.com\//i.test(url)} onClick={check} className="btn-primary h-12">{busy ? <Spinner className="h-5 w-5 text-white" /> : 'Найти звук'}</button>
           </div>
         </Field>
+        <p className="mt-3 text-sm text-fog">Найдём звук из ролика на SoundCloud и добавим его в плеер как обычный трек — без видео.</p>
       </div>
       {res && (
-        <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="glass space-y-4 rounded-[28px] p-5 sm:p-6">
-          {res.meta && (
-            <div className="flex gap-4">
-              <Cover src={res.meta.thumbnail} seed={url} className="h-24 w-[68px] shrink-0" rounded="rounded-xl" />
-              <div className="min-w-0"><div className="line-clamp-2 font-semibold">{res.meta.title}</div><div className="text-sm text-fog">{res.meta.author}</div>{res.meta.musicTitle && <div className="mt-1 text-sm text-ember-300">♬ {res.meta.musicTitle}</div>}</div>
-            </div>
-          )}
-          <div className="flex gap-3 rounded-2xl bg-white/[0.04] p-4 text-sm"><Info className="mt-0.5 h-5 w-5 shrink-0 text-ember" /><p className="text-fog-300">{res.explanation}</p></div>
-          <div className="flex flex-wrap gap-3">
-            {res.can_embed && !saved && <button disabled={busy} onClick={save} className="btn-primary"><Bookmark className="h-4 w-4" />Сохранить ссылку</button>}
-            {saved && <button onClick={() => usePlayer.setState({ embed: saved })} className="btn-primary"><Play className="h-4 w-4 fill-white" />Открыть плеер</button>}
-            <button onClick={onUseFile} className="btn-ghost"><Film className="h-4 w-4" />Загрузить своё видео</button>
+        <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="space-y-4">
+          <div className="glass flex gap-4 rounded-[28px] p-4">
+            <Cover src={res.thumbnail} seed={url} className="h-20 w-14 shrink-0" rounded="rounded-xl" />
+            <div className="min-w-0 self-center"><div className="line-clamp-2 text-sm text-fog">{res.title}</div>
+              <div className="mt-1 font-semibold text-ember-200">♬ {res.sound || res.query || 'Звук не указан'}</div></div>
           </div>
+          {res.query ? <SoundCloudResults q={res.query} /> : <p className="text-sm text-fog">В этом видео не указано название звука — попробуйте найти песню в поиске по названию.</p>}
+          <button onClick={onUseFile} className="btn-ghost"><Film className="h-4 w-4" />Это моё видео — загрузить файл</button>
         </motion.div>
       )}
     </div>

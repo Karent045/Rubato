@@ -9,9 +9,10 @@ import { config, shareLinks } from '../config.js';
 import { q, one } from '../db/index.js';
 import { upsertTgUser, createLoginToken } from '../routes/auth.js';
 import { resolveStartParam } from '../routes/social.js';
-import { createUploadedTrack, checkQuota, saveSoundCloudTrack } from '../routes/upload.js';
+import { createUploadedTrack, checkQuota, saveSoundCloudTrack, saveSoundCloudFromApi } from '../routes/upload.js';
 import { getTrackFor, canSave, linkVisibility, type TrackRow, type UserRow } from '../lib/access.js';
-import { extractTikTokUrl, fetchTikTokMeta, TIKTOK_EXPLANATION } from '../lib/tiktok.js';
+import { extractTikTokUrl, fetchTikTokMeta, tiktokSoundQuery } from '../lib/tiktok.js';
+import { soundCloudSearchEnabled, searchSoundCloud } from '../lib/soundcloud-api.js';
 import { extractSoundCloudUrl, fetchSoundCloudMeta } from '../lib/soundcloud.js';
 import { newId, newToken } from '../lib/ids.js';
 import { openAppKeyboard, webAppUrl, canUseWebAppButtons } from '../lib/notify.js';
@@ -97,7 +98,7 @@ const HELP = `🎧 <b>${config.APP_NAME}</b> — ваша музыкальная
 • Пришлите аудиофайл (MP3, M4A, AAC, WAV, FLAC, OGG) — добавлю в библиотеку
 • Пришлите своё видео — извлеку звуковую дорожку
 • Пришлите ссылку SoundCloud — трек появится в библиотеке и будет играть прямо в приложении
-• Пришлите ссылку TikTok — покажу информацию и сохраню ссылку со встроенным плеером
+• Пришлите ссылку TikTok — найду этот звук на SoundCloud и добавлю его в плеер
 • Пришлите ссылку на трек или плей-лист платформы — открою его
 
 <b>Команды</b>
@@ -339,6 +340,15 @@ export function createBot() {
     } catch (e: any) { await ctx.answerCallbackQuery({ text: `Не удалось: ${e.message}`, show_alert: true }); }
   });
 
+  bot.callbackQuery(/^scp:(\d{1,20})$/, async (ctx) => {
+    const u = await userOf(ctx); if (!u) return;
+    try {
+      const t = await saveSoundCloudFromApi(u.id, ctx.match[1], true);
+      await ctx.answerCallbackQuery('Добавлено 🎧');
+      await ctx.editMessageText(`✅ «${esc(t.title)}» — ${esc(t.artist)}\nв вашей медиатеке.`, { parse_mode: 'HTML', reply_markup: appBtn('▶️ Слушать', `/track/${t.id}`).row().text('📁 В плей-лист', `addpl:${t.id}`) }).catch(() => {});
+    } catch (e: any) { await ctx.answerCallbackQuery({ text: e.message ?? 'Не удалось добавить', show_alert: true }); }
+  });
+
   bot.callbackQuery(/^sc:(.+)$/, async (ctx) => {
     const p = pending.get(ctx.match[1]);
     if (!p || p.kind !== 'soundcloud') return ctx.answerCallbackQuery({ text: 'Запрос устарел, пришлите ссылку ещё раз', show_alert: true });
@@ -369,17 +379,25 @@ export function createBot() {
     }
     const tt = extractTikTokUrl(text);
     if (tt) {
-      let head = '🎬 Ссылка TikTok';
-      let canEmbed = false;
-      try {
-        const m = await fetchTikTokMeta(tt);
-        head = `🎬 <b>${esc(m.title.slice(0, 200))}</b>\nАвтор: ${esc(m.author)}${m.musicTitle ? `\n♬ ${esc(m.musicTitle)}` : ''}`;
-        canEmbed = !!m.embedUrl;
-      } catch (e: any) { head = `🎬 Не удалось получить данные видео (${esc(e.message)}). Возможно, оно приватное или удалено.`; }
+      // TikTok → the same sound on SoundCloud, added as a normal audio track (no video)
+      let m;
+      try { m = await fetchTikTokMeta(tt); } catch (e: any) { return ctx.reply(`🎬 Не удалось открыть ссылку TikTok (${esc(e.message)}). Возможно, видео приватное или удалено.`, { parse_mode: 'HTML' }); }
+      const query = tiktokSoundQuery(m);
+      const found = query && soundCloudSearchEnabled() ? await searchSoundCloud(query, 8).catch(() => []) : [];
+      const head = `🎵 Звук из TikTok${m.musicTitle ? `: <b>${esc(m.musicTitle.slice(0, 120))}</b>` : ''}`;
+      if (!found.length) {
+        return ctx.reply(`${head}
+
+Не нашёл этот звук на SoundCloud 😕
+Попробуйте поиск в приложении по названию песни. Если это ваше собственное видео — пришлите сам файл, я достану из него звук.`,
+          { parse_mode: 'HTML', reply_markup: appBtn('🔎 Искать в приложении', `/search?q=${encodeURIComponent(query ?? '')}`) });
+      }
       const kb = new InlineKeyboard();
-      if (canEmbed) { const key = newId(); pending.set(key, { kind: 'tiktok', url: tt, at: Date.now() }); kb.text('🔖 Сохранить ссылку', `tt:${key}`).row(); }
-      kb.add(...(appBtn('⬆️ Загрузить своё видео', '/upload').inline_keyboard[0]));
-      return ctx.reply(`${head}\n\nℹ️ ${TIKTOK_EXPLANATION}`, { parse_mode: 'HTML', reply_markup: kb });
+      for (const r of found.slice(0, 5)) kb.text(`${r.preview_only ? '⏱ ' : '▶️ '}${r.title} — ${r.artist}`.slice(0, 60), `scp:${r.sc_id}`).row();
+      kb.add(...(appBtn('🔎 Другие варианты', `/search?q=${encodeURIComponent(query!)}`).inline_keyboard[0]));
+      return ctx.reply(`${head}
+
+Нашёл на SoundCloud — выберите трек, и он появится у вас в медиатеке и в плеере:`, { parse_mode: 'HTML', reply_markup: kb });
     }
     if (text.startsWith('/')) return ctx.reply('Неизвестная команда. /help — список команд.');
     await ctx.reply('Пришлите аудиофайл, видео, ссылку TikTok или ссылку на трек — или откройте приложение.', { reply_markup: appBtn('🎧 Открыть', '/') });
