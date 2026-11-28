@@ -13,6 +13,12 @@ export function initTelegram() {
     w.setBackgroundColor?.('#0a0507');
     w.setBottomBarColor?.('#0a0507');
     w.disableVerticalSwipes?.();
+    // On computers (Telegram Desktop, macOS app, Telegram Web) open full screen right away
+    // instead of the small phone-sized window. Phones keep the normal expanded mode.
+    if (isDesktopTelegram() && !w.isFullscreen && w.isVersionAtLeast?.('8.0')) {
+      w.onEvent?.('fullscreenFailed', () => { /* not supported on this client — stay expanded */ });
+      try { w.requestFullscreen?.(); } catch { /* ignore */ }
+    }
     const applyInsets = () => {
       const r = document.documentElement.style;
       const s = w.safeAreaInset ?? {}; const c = w.contentSafeAreaInset ?? {};
@@ -25,6 +31,14 @@ export function initTelegram() {
     w.onEvent?.('contentSafeAreaChanged', applyInsets);
     w.onEvent?.('fullscreenChanged', applyInsets);
   } catch { /* older clients */ }
+}
+
+const DESKTOP_APPS = ['tdesktop', 'macos', 'unigram'];
+export function isDesktopTelegram() {
+  const p = tg()?.platform as string | undefined;
+  if (p && DESKTOP_APPS.includes(p)) return true;
+  // Telegram Web (web.telegram.org) runs on phones too: only treat it as desktop with a mouse and a wide screen
+  return !!p?.startsWith('web') && matchMedia('(pointer: fine)').matches && window.screen.width >= 900;
 }
 
 export const startParam = (): string | null => tg()?.initDataUnsafe?.start_param ?? null;

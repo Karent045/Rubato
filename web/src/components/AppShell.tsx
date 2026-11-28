@@ -63,7 +63,7 @@ function Sidebar() {
   const { data } = useApi<{ items: { id: string; title: string }[] }>(me ? '/api/playlists' : null);
   const active = (h: string) => (h === '/' ? path === '/' : path.startsWith(h));
   return (
-    <aside className="fixed bottom-[var(--player-h)] left-0 top-0 z-30 hidden w-[248px] flex-col border-r border-white/[0.05] bg-ink-900/40 px-3 pt-6 backdrop-blur-xl lg:flex">
+    <aside className="fixed bottom-[var(--player-h)] left-0 top-[var(--content-top)] z-30 hidden w-[248px] flex-col border-r border-white/[0.05] bg-ink-900/40 px-3 pt-6 backdrop-blur-xl lg:flex">
       <div className="px-3"><Logo /></div>
       <Link href="/upload" className="btn-primary mx-2 mt-6 h-11"><Upload className="h-4 w-4" />Добавить музыку</Link>
       <nav className="mt-5 space-y-0.5">
@@ -146,7 +146,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <Backdrop />
       <Sidebar />
       <main className={clsx('min-h-dvh lg:pl-[248px]', hasTrack ? 'pb-[calc(var(--nav-h)+var(--mini-h)+var(--safe-bottom)+var(--sc-h,0px)+28px)] lg:pb-[calc(var(--player-h)+var(--sc-h,0px)+24px)]' : 'pb-[calc(var(--nav-h)+var(--safe-bottom)+20px)] lg:pb-10')}>
-        <div className="mx-auto w-full max-w-[1400px] px-4 pt-[calc(var(--content-top)+16px)] sm:px-6 lg:px-10 lg:pt-8">
+        <div className="mx-auto w-full max-w-[1400px] px-4 pt-[calc(var(--content-top)+16px)] sm:px-6 lg:px-10 lg:pt-[calc(var(--content-top)+32px)]">
           <Maintenance />
           <PageTransition>{children}</PageTransition>
         </div>
