@@ -187,8 +187,9 @@ export default async function adminRoutes(app: FastifyInstance) {
         recent: recent.map((t) => ({ ...t, cover_url: coverUrl(t.cover_key) })) };
     });
     r.get('/api/admin/catalog/jamendo', async (req) => {
-      const p = z.object({ search: z.string().max(100).optional(), tags: z.string().max(100).optional(), order: z.string().max(40).optional(), offset: z.coerce.number().min(0).default(0) }).parse(req.query);
-      const items = await jamendoSearch({ ...p, limit: 40 });
+      const p = z.object({ search: z.string().max(100).optional(), tags: z.string().max(100).optional(), lang: z.string().regex(/^[a-z]{2}$/).optional().or(z.literal('').transform(() => undefined)), order: z.string().max(40).optional(), offset: z.coerce.number().min(0).default(0) }).parse(req.query);
+      // with a language filter show several tracks per artist (there are fewer artists per language)
+      const items = await jamendoSearch({ ...p, limit: 50, groupByArtist: !p.lang });
       const ids = items.map((t) => String(t.id));
       const have = new Set((await q(`SELECT external_id FROM tracks WHERE external_provider='jamendo' AND external_id = ANY($1) AND status <> 'removed'`, [ids])).map((r) => r.external_id));
       return { items: items.map((t) => ({ id: String(t.id), title: t.name, artist: t.artist_name, duration: t.duration, image: t.image, preview: t.audio,

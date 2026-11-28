@@ -258,18 +258,27 @@ function AuditTab() {
 
 function CatalogTab() {
   const { data, reload } = useAdmin<any>('/api/admin/catalog');
-  const [search, setSearch] = useState(''); const [tags, setTags] = useState('');
+  const [search, setSearch] = useState(''); const [tags, setTags] = useState(''); const [lang, setLang] = useState('');
+  const [offset, setOffset] = useState(0);
   const [res, setRes] = useState<any[] | null>(null); const [busy, setBusy] = useState(false);
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [autoGenres, setAutoGenres] = useState<Set<string>>(new Set(['pop', 'electronic', 'lounge', 'rock', 'hiphop', 'ambient']));
   const [per, setPer] = useState(15);
   useEffect(() => { if (!data?.stats?.queued && !data?.stats?.processing) return; const i = setInterval(reload, 4000); return () => clearInterval(i); }, [data, reload]);
   if (!data) return <Spinner />;
-  const find = async () => {
+  const find = async (o?: { search?: string; tags?: string; lang?: string; more?: boolean }) => {
+    const s = o?.search ?? search, tg = o?.tags ?? tags, lg = o?.lang ?? lang, off = o?.more ? offset + 50 : 0;
     setBusy(true);
-    try { const r = await adm<{ items: any[] }>(`/api/admin/catalog/jamendo?search=${encodeURIComponent(search)}&tags=${encodeURIComponent(tags)}`); setRes(r.items); setSel(new Set(r.items.filter((x) => !x.imported).map((x) => x.id))); }
-    catch (e) { toastError(e); } finally { setBusy(false); }
+    try {
+      const r = await adm<{ items: any[] }>(`/api/admin/catalog/jamendo?search=${encodeURIComponent(s)}&tags=${encodeURIComponent(tg)}&lang=${lg}&offset=${off}`);
+      setOffset(off);
+      const fresh = r.items.filter((x) => !x.imported).map((x) => x.id);
+      if (o?.more) { setRes((prev) => [...(prev ?? []), ...r.items.filter((x) => !(prev ?? []).some((p) => p.id === x.id))]); setSel((prev) => new Set([...prev, ...fresh])); }
+      else { setRes(r.items); setSel(new Set(fresh)); }
+      if (!r.items.length && !o?.more) toast('Ничего не найдено — попробуйте убрать теги или сменить язык');
+    } catch (e) { toastError(e); } finally { setBusy(false); }
   };
+  const preset = (p: { search?: string; tags?: string; lang?: string }) => { setSearch(p.search ?? ''); setTags(p.tags ?? ''); setLang(p.lang ?? ''); find({ search: p.search ?? '', tags: p.tags ?? '', lang: p.lang ?? '' }); };
   const importSel = async () => {
     const tracks = (res ?? []).filter((x) => sel.has(x.id)).map((x) => x.raw);
     try { const r = await adm<{ queued: number }>('/api/admin/catalog/jamendo/import', { body: { tracks } }); toast(`В очереди на импорт: ${r.queued}`); setRes(null); reload(); } catch (e) { toastError(e); }
@@ -315,7 +324,20 @@ function CatalogTab() {
             <div className="flex flex-wrap gap-2">
               <input className="input flex-1" placeholder="Название или исполнитель" value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && find()} />
               <input className="input w-48" placeholder="Теги: chill, piano" value={tags} onChange={(e) => setTags(e.target.value)} />
-              <button disabled={busy} onClick={find} className="btn-primary h-12"><Search className="h-4 w-4" />Найти</button>
+              <select className="input w-40" value={lang} onChange={(e) => setLang(e.target.value)} aria-label="Язык текста">
+                <option value="">Любой язык</option><option value="ru">Русский</option><option value="uk">Украинский</option><option value="en">Английский</option>
+                <option value="fr">Французский</option><option value="de">Немецкий</option><option value="es">Испанский</option><option value="it">Итальянский</option>
+              </select>
+              <button disabled={busy} onClick={() => find()} className="btn-primary h-12"><Search className="h-4 w-4" />Найти</button>
+            </div>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <span className="self-center text-xs text-fog">Быстро:</span>
+              <button className="chip" disabled={busy} onClick={() => preset({ tags: 'hiphop rap', lang: 'ru' })}>🇷🇺 Русский рэп</button>
+              <button className="chip" disabled={busy} onClick={() => preset({ lang: 'ru' })}>🇷🇺 Вся музыка на русском</button>
+              <button className="chip" disabled={busy} onClick={() => preset({ tags: 'pop', lang: 'ru' })}>🇷🇺 Русский поп</button>
+              <button className="chip" disabled={busy} onClick={() => preset({ tags: 'rock', lang: 'ru' })}>🇷🇺 Русский рок</button>
+              <button className="chip" disabled={busy} onClick={() => preset({ tags: 'trap' })}>Трэп</button>
+              <button className="chip" disabled={busy} onClick={() => preset({ tags: 'hiphop rap' })}>Хип-хоп (весь мир)</button>
             </div>
             {res && (
               <div className="mt-4">
@@ -328,6 +350,7 @@ function CatalogTab() {
                     <audio controls preload="none" src={t.preview} className="h-9 w-40 max-sm:hidden" />
                   </label>
                 ))}</div>
+                {res.length >= 20 && <button disabled={busy} onClick={() => find({ more: true })} className="btn-ghost mt-3 w-full">Показать ещё</button>}
               </div>
             )}
           </section>

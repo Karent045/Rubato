@@ -55,13 +55,15 @@ export function licenseName(url?: string) {
   return m ? `CC ${m[1].toUpperCase()} ${m[2]}` : 'Creative Commons';
 }
 
-export async function jamendoSearch(p: { search?: string; tags?: string; order?: string; limit?: number; offset?: number }, fetchImpl: typeof fetch = fetch) {
+export async function jamendoSearch(p: { search?: string; tags?: string; lang?: string; order?: string; limit?: number; offset?: number; groupByArtist?: boolean }, fetchImpl: typeof fetch = fetch) {
   if (!config.JAMENDO_CLIENT_ID) throw badRequest('Не задан JAMENDO_CLIENT_ID. Получите бесплатный ключ на devportal.jamendo.com и добавьте в .env');
   const qs = new URLSearchParams({
     client_id: config.JAMENDO_CLIENT_ID, format: 'json', limit: String(Math.min(200, p.limit ?? 30)), offset: String(p.offset ?? 0),
     include: 'musicinfo licenses', audioformat: 'mp32', audiodlformat: 'mp32', imagesize: '600',
-    order: p.order ?? 'popularity_total', groupby: 'artist_id',
+    order: p.order ?? 'popularity_total',
   });
+  if (p.groupByArtist !== false) qs.set('groupby', 'artist_id');
+  if (p.lang) qs.set('lang', p.lang); // language of the lyrics (ru, en, fr…)
   if (p.search) qs.set('search', p.search);
   if (p.tags) qs.set('fuzzytags', p.tags);
   const r = await fetchImpl(`https://api.jamendo.com/v3.0/tracks/?${qs}`, { signal: AbortSignal.timeout(15000) });
