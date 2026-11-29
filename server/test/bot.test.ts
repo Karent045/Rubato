@@ -30,7 +30,7 @@ before(async () => {
   bot.botInfo = { id: 42, is_bot: true, first_name: 'Rubato', username: 'rubato_test_bot', can_join_groups: false, can_read_all_group_messages: false, supports_inline_queries: true };
   bot.api.config.use(async (_prev: any, method: string, payload: any) => {
     calls.push({ method, payload });
-    if (method === 'getFile') return { ok: true, result: { file_id: payload.file_id, file_unique_id: 'u', file_path: audioFile } };
+    if (method === 'getFile') return { ok: true, result: { file_id: payload.file_id, file_unique_id: 'u', file_path: String(payload.file_id).startsWith('local:') ? String(payload.file_id).slice(6) : audioFile } };
     return { ok: true, result: method.startsWith('send') || method === 'editMessageText' ? { message_id: 1, date: 0, chat: { id: 7, type: 'private' } } : true };
   });
   // the worker notifies through its own Api instance; intercept that too
@@ -147,4 +147,23 @@ test('plain text = song search; /top; inline mode shares tracks with a «Слу�
   const iq = last('answerInlineQuery');
   assert.ok(Array.isArray(iq.results));
   if (iq.results.length) assert.match(iq.results[0].reply_markup.inline_keyboard[0][0].url, /^https:\/\/t\.me\/rubato_test_bot\?start(app)?=(track|sc)_/);
+});
+
+test('Spotify transfer in the bot: a pasted list starts an import; an account-data file asks which playlist', async () => {
+  await msg({ text: 'Скриптонит — Положение\nБаста — Сансара\nMiyagi & Andy Panda — Kosandra' });
+  assert.match(last('sendMessage').text, /Начинаю перенос/);
+  for (let k = 0; k < 200; k++) { const [r] = await q(`SELECT status FROM music_imports ORDER BY created_at DESC LIMIT 1`); if (r?.status === 'done' || r?.status === 'error') break; await new Promise((x) => setTimeout(x, 50)); }
+  const file = path.join(tmp, 'Playlist1.json');
+  fs.writeFileSync(file, JSON.stringify({ playlists: [
+    { name: 'Gym', items: [{ track: { trackName: 'Till I Collapse', artistName: 'Eminem' } }] },
+    { name: 'Chill', items: [{ track: { trackName: 'Положение', artistName: 'Скриптонит' } }] }] }));
+  await msg({ document: { file_id: `local:${file}`, file_unique_id: 'pl1', file_name: 'Playlist1.json', mime_type: 'application/json', file_size: 300 } });
+  const ask = last('sendMessage');
+  assert.match(ask.text, /2 плейлист/);
+  const btn = ask.reply_markup.inline_keyboard.flat().find((b: any) => /Chill/.test(b.text));
+  assert.match(btn.callback_data, /^impl:/);
+  await cb(btn.callback_data);
+  assert.match(last('sendMessage').text, /Начинаю перенос/);
+  const [imp] = await q(`SELECT name, jsonb_array_length(items) n FROM music_imports ORDER BY created_at DESC LIMIT 1`);
+  assert.deepEqual([imp.name, imp.n], ['Chill', 1]);
 });

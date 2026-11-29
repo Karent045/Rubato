@@ -7,7 +7,9 @@ import { Bot, InlineKeyboard, type Context } from 'grammy';
 import type { InlineQueryResultArticle } from 'grammy/types';
 import { config, shareLinks, setMainAppDetected, appLink } from '../config.js';
 import { achievementsOf } from '../lib/achievements.js';
-import { hasSpotifyLink, resolveSpotify, startImport } from '../lib/spotify.js';
+import { hasSpotifyLink } from '../lib/spotify.js';
+import { onImportProgress, startImport, type ImportInput, type ImportRow } from '../lib/music-import.js';
+import { inputFrom } from '../routes/spotify.js';
 import { q, one } from '../db/index.js';
 import { upsertTgUser, createLoginToken, loginCheckCode } from '../routes/auth.js';
 import { resolveStartParam } from '../routes/social.js';
@@ -65,30 +67,42 @@ async function findMusic(query: string, limit = 8): Promise<Found[]> {
 }
 const foundButton = (f: Found) => ({ text: `▶️ ${f.title} — ${f.artist}`.slice(0, 60), callback_data: f.kind === 'track' ? `tc:${f.id}` : `scc:${f.id}` });
 
-/** Spotify link / pasted list → find the same songs on SoundCloud; progress is shown by editing one message. */
-async function spotifyImport(ctx: Context, u: UserRow, text: string) {
-  const many = (text.match(/open\.spotify\.com\/(?:intl-[a-z-]+\/)?track\//g) ?? []).length > 1;
-  const link = many ? { text } : await resolveSpotify(text).catch(() => null);
-  if (!link) return ctx.reply('Не понял ссылку Spotify — пришлите ссылку на трек, альбом или плейлист.');
-  const msg = await ctx.reply('🟢 Читаю Spotify…');
+/** Spotify link / pasted list / exported file → the same songs from Rubato's sources; progress lives in one message. */
+const importLists = new Map<string, { text: string; filename: string; at: number }>();
+async function runImportChat(ctx: Context, u: UserRow, input: ImportInput) {
+  const msg = await ctx.reply('🟢 Начинаю перенос…');
   const edit = (t: string, kb?: InlineKeyboard) => ctx.api.editMessageText(msg.chat.id, msg.message_id, t, { parse_mode: 'HTML', reply_markup: kb, link_preview_options: { is_disabled: true } }).catch(() => {});
   const bar = (d: number, n: number) => { const k = n ? Math.round((d / n) * 10) : 0; return '▰'.repeat(k) + '▱'.repeat(10 - k); };
+  let last = 0;
+  const show = (r: ImportRow, force = false) => {
+    if (!force && Date.now() - last < 2500 && r.status !== 'done' && r.status !== 'error') return;
+    last = Date.now();
+    const found = r.items.filter((i) => i.state === 'found').length; const miss = r.items.filter((i) => i.state === 'missing');
+    const name = esc(r.name || 'Spotify');
+    if (r.status === 'reading') return edit('🟢 Читаю Spotify…');
+    if (r.status === 'error') {
+      const kb = r.error_code === 'spotify_locked' ? appBtn('📋 Перенести списком или файлом', '/import') : undefined;
+      return edit(`😕 ${esc(r.error ?? 'Не получилось')}${r.error_code === 'spotify_locked' ? '\n\nИли пришлите сюда файл: CSV из exportify.net или Playlist1.json из данных аккаунта Spotify.' : ''}`, kb);
+    }
+    if (r.status === 'matching') return edit(`🔎 <b>${name}</b>\n\nИщу треки: ${bar(found + miss.length, r.items.length)} ${found + miss.length}/${r.items.length}\nНайдено: ${found}`);
+    if (!found) return edit(`😕 <b>${name}</b>: не нашёл ни одной песни. Откройте импорт — там можно поискать вручную.`, appBtn('🔎 Открыть импорт', `/import?id=${r.id}`));
+    if (r.kind === 'track') { const t = r.items.find((i) => i.track_id); return edit(`✅ <b>${esc(t?.title ?? name)}</b> — нашёл и добавил в медиатеку.`, appBtn('▶️ Слушать', `/track/${t!.track_id}`)); }
+    const list = miss.slice(0, 6).map((m) => `• ${esc(m.artists.length ? `${m.artists.join(', ')} — ${m.title}` : m.title)}`).join('\n');
+    const kb = (r.playlist_id ? appBtn('▶️ Плей-лист', `/playlist/${r.playlist_id}`) : new InlineKeyboard()).row();
+    kb.add(...appBtn(miss.length ? `🔎 Найти остальные (${miss.length})` : '📋 Подробнее', `/import?id=${r.id}`).inline_keyboard[0]);
+    return edit(`✅ <b>${name}</b>\n\nНайдено: <b>${found} из ${r.items.length}</b>${r.to_library ? `\nДобавлено в медиатеку: ${found}` : ''}${miss.length ? `\nНе найдено: ${miss.length}\n${list}${miss.length > 6 ? `\n…и ещё ${miss.length - 6}` : ''}` : ''}`, kb);
+  };
   try {
-    const job = await startImport(u.id, link, {
-      onProgress: (j) => {
-        if (j.status === 'matching') edit(`🟢 <b>${esc(j.name || 'Spotify')}</b>\n\nИщу треки: ${bar(j.done, j.total)} ${j.done}/${j.total}\nНашлось: ${j.found}`);
-        else if (j.status === 'error') edit(`😕 ${esc(j.error ?? 'Не получилось')}`);
-        else if (j.status === 'done') {
-          if (!j.found) return edit(`😕 <b>${esc(j.name || 'Spotify')}</b>: не нашёл эти треки. Попробуйте поиск по названию.`);
-          if (j.kind === 'track' && j.track_ids[0]) return edit(`✅ <b>${esc(j.name)}</b> — нашёл и добавил в вашу медиатеку.`, appBtn('▶️ Слушать', `/track/${j.track_ids[0]}`));
-          const miss = j.missing.slice(0, 8).map((m) => `• ${esc(m.artist ? `${m.artist} — ${m.title}` : m.title)}`).join('\n');
-          edit(`✅ <b>${esc(j.name || 'Из Spotify')}</b> — перенесено <b>${j.found} из ${j.total}</b> треков в плей-лист.${j.missing.length ? `\n\nНе нашлись:\n${miss}${j.missing.length > 8 ? `\n…и ещё ${j.missing.length - 8}` : ''}` : ''}`,
-            j.playlist_id ? appBtn('▶️ Открыть плей-лист', `/playlist/${j.playlist_id}`) : undefined);
-        }
-      },
-    });
-    if (Date.now() - job.started > 1500) await edit(`⏳ Уже переношу «${esc(job.name || 'Spotify')}» — ${job.done}/${job.total}. Дождитесь окончания и пришлите ссылку снова.`);
+    const r = await startImport(u.id, input);
+    onImportProgress(r.id, (x) => show(x));
+    show(r, true);
   } catch (e: any) { await edit(`😕 ${esc(e.message ?? 'Не получилось')}`); }
+}
+async function spotifyImport(ctx: Context, u: UserRow, text: string) {
+  try {
+    const r = await inputFrom({ text });
+    if (r.input) return runImportChat(ctx, u, r.input);
+  } catch (e: any) { return ctx.reply(`😕 ${e.message}`); }
 }
 
 async function sendTrackCard(ctx: Context, u: UserRow, id: string) {
@@ -192,7 +206,7 @@ const HELP = `🎧 <b>${config.APP_NAME}</b> — ваша музыкальная
 • Пришлите своё видео — извлеку звуковую дорожку
 • Пришлите ссылку на трек — он появится в медиатеке и будет играть прямо в приложении
 • Пришлите ссылку TikTok — найду этот звук и добавлю его в плеер
-• Ссылка Spotify на трек или список треков — перенесу их к вам
+• Spotify: ссылка на трек, список треков или файл (CSV из Exportify, данные аккаунта Spotify) — перенесу плейлист к вам
 • Пришлите ссылку на трек или плей-лист платформы — открою его
 • Напишите название песни — найду и добавлю в один тап
 • В любом чате: @${config.BOT_USERNAME} название — поделиться треком
@@ -349,8 +363,35 @@ export function createBot() {
     const mime = d.mime_type ?? '';
     const isAudio = mime.startsWith('audio/') || /\.(mp3|m4a|aac|wav|flac|ogg|opus|aiff?)$/i.test(d.file_name ?? '');
     const isVideo = mime.startsWith('video/') || /\.(mp4|mov|webm|mkv|m4v)$/i.test(d.file_name ?? '');
+    if (/\.(csv|tsv|json|txt)$/i.test(d.file_name ?? '')) {
+      // a track list (Exportify CSV, Spotify account data, a text list) → import
+      const u = await userOf(ctx); if (!u) return;
+      if ((d.file_size ?? 0) > 8 * 1024 * 1024) return ctx.reply('Файл больше 8 МБ — откройте «Импорт» в приложении или пришлите один плейлист.');
+      const tmp = path.join(config.TMP_DIR, `list-${newId()}`);
+      try {
+        await fsp.mkdir(config.TMP_DIR, { recursive: true });
+        await downloadTelegramFile(bot, d.file_id, tmp);
+        const text = await fsp.readFile(tmp, 'utf8');
+        const r = await inputFrom({ text, filename: d.file_name ?? 'list.txt' });
+        if (r.input) return runImportChat(ctx, u, r.input);
+        const key = newId(); importLists.set(key, { text, filename: d.file_name ?? '', at: Date.now() });
+        const kb = new InlineKeyboard();
+        for (const c of r.choose!.slice(0, 30)) kb.text(`${c.name} · ${c.total}`.slice(0, 60), `impl:${key}:${c.index}`).row();
+        return ctx.reply(`В файле ${r.choose!.length} плейлистов — какой перенести?${r.choose!.length > 30 ? ' (показаны первые 30, остальные — в приложении)' : ''}`, { reply_markup: kb });
+      } catch (e: any) { return ctx.reply(`😕 ${esc(e.message ?? 'Не удалось прочитать файл')}`, { parse_mode: 'HTML' }); }
+      finally { await fsp.rm(tmp, { force: true }).catch(() => {}); }
+    }
     if (!isAudio && !isVideo) return ctx.reply('Этот тип файла не поддерживается. Пришлите аудио (MP3, M4A, AAC, WAV, FLAC, OGG) или видео.');
     await askRights(ctx, { kind: 'file', fileId: d.file_id, fileName: d.file_name || 'file', size: d.file_size ?? 0, source: isVideo ? 'telegram_video' : 'telegram_audio', at: Date.now() });
+  });
+
+  bot.callbackQuery(/^impl:([A-Za-z0-9]+):(\d+)$/, async (ctx) => {
+    const p = importLists.get(ctx.match[1]);
+    if (!p) return ctx.answerCallbackQuery({ text: 'Файл устарел — пришлите его ещё раз', show_alert: true });
+    const u = await userOf(ctx); if (!u) return;
+    await ctx.answerCallbackQuery();
+    const r = await inputFrom({ text: p.text, filename: p.filename, pick: Number(ctx.match[2]) }).catch(() => null);
+    if (r?.input) await runImportChat(ctx, u, r.input);
   });
 
   bot.callbackQuery(/^cancel:(.+)$/, async (ctx) => {
@@ -513,7 +554,7 @@ export function createBot() {
     const text = ctx.message.text;
     const param = findPlatformParam(text);
     if (param && (await handleStartParam(ctx, u, param))) return;
-    if (hasSpotifyLink(text)) return spotifyImport(ctx, u, text);
+    if (hasSpotifyLink(text) || (text.split('\n').filter((l) => /\s[-–—]\s/.test(l)).length >= 3)) return spotifyImport(ctx, u, text);
     const sc = extractSoundCloudUrl(text);
     if (sc) {
       try {

@@ -809,22 +809,117 @@ test('«Слушать в Rubato» opens the Mini App directly once a Main Mini 
   setMainAppDetected(false);
 });
 
-test('Spotify import: links are recognised, matching prefers the original over slowed/remix copies, bad links are refused', async () => {
-  const { parseSpotify, matchScore, readList } = await import('../src/lib/spotify.js');
+test('import formats: Exportify CSV, Spotify account data, plain text, links', async () => {
+  const { parseListFile, parseCsv } = await import('../src/lib/import-formats.js');
+  const { parseSpotify } = await import('../src/lib/spotify.js');
   assert.deepEqual(parseSpotify('глянь https://open.spotify.com/intl-de/playlist/37i9dQZF1DXcBWIGoYBM5M?si=abc'), { kind: 'playlist', id: '37i9dQZF1DXcBWIGoYBM5M' });
-  assert.deepEqual(parseSpotify('spotify:track:11dFghVXANMlKmJXsNCbNl'), { kind: 'track', id: '11dFghVXANMlKmJXsNCbNl' });
+  assert.deepEqual(parseSpotify('spotify:album:4aawyAB9vmqN3uQ7FjRGTy'), { kind: 'album', id: '4aawyAB9vmqN3uQ7FjRGTy' });
   assert.equal(parseSpotify('https://soundcloud.com/x/y'), null);
+  assert.deepEqual(parseCsv('a,"b, c","d ""q"""\n1,2,3'), [['a', 'b, c', 'd "q"'], ['1', '2', '3']]);
+  const exportify = '﻿"Track URI","Track Name","Artist URI(s)","Artist Name(s)","Album URI","Album Name","Album Artist URI(s)","Album Artist Name(s)","Album Release Date","Album Image URL","Disc Number","Track Number","Track Duration (ms)"\n' +
+    '"spotify:track:4u7EnebtmKWzUH433cf5Qv","Bohemian Rhapsody - Remastered 2011","spotify:artist:1dfeR4HaWDbWqFHLkxsg1d","Queen","x","A Night At The Opera","","","","","1","11","354320"\n' +
+    '"spotify:track:0VjIjW4GlUZAMYd2vXMi3b","Blinding Lights","a","The Weeknd","b","After Hours","","","","","1","9","200040"\n' +
+    '"spotify:track:7qiZfU4dY1lWllzX7mPBI3","Kosandra","a","Miyagi, Andy Panda","b","Kosandra","","","","","1","1","215000"\n';
+  const [e] = parseListFile(exportify, 'My_Mix.csv');
+  assert.equal(e.name, 'My Mix'); assert.equal(e.items.length, 3);
+  assert.deepEqual(e.items[2], { title: 'Kosandra', artists: ['Miyagi', 'Andy Panda'], album: 'Kosandra', duration_ms: 215000, spotify_id: '7qiZfU4dY1lWllzX7mPBI3' });
+  const account = JSON.stringify({ playlists: [
+    { name: 'Gym', items: [{ track: { trackName: 'Till I Collapse', artistName: 'Eminem', albumName: 'The Eminem Show', trackUri: 'spotify:track:4xkOaSrkexMciUUogZKVTS' } }, { track: null, episode: { episodeName: 'pod' } }] },
+    { name: 'Chill', items: [{ track: { trackName: 'Положение', artistName: 'Скриптонит', albumName: 'Дом с нормальными явлениями', trackUri: 'spotify:track:abcdefghij1234567890ab' } }] }] });
+  const acc = parseListFile(account, 'Playlist1.json');
+  assert.deepEqual(acc.map((l) => [l.name, l.total]), [['Gym', 1], ['Chill', 1]]);
+  const lib = parseListFile(JSON.stringify({ tracks: [{ artist: 'Баста', album: 'Баста 4', track: 'Сансара', uri: 'spotify:track:abcdefghij1234567890ac' }] }), 'YourLibrary.json');
+  assert.equal(lib[0].name, 'Любимые треки Spotify'); assert.deepEqual(lib[0].items[0].artists, ['Баста']);
+  const txt = parseListFile('1. The Weeknd – Save Your Tears (3:35)\nhttps://open.spotify.com/track/0VjIjW4GlUZAMYd2vXMi3b?si=1\nМакс Корж - Мотылёк');
+  assert.deepEqual(txt[0].items.map((i) => [i.artists.join('+'), i.title, i.spotify_id ?? null]), [['The Weeknd', 'Save Your Tears', null], ['', '', '0VjIjW4GlUZAMYd2vXMi3b'], ['Макс Корж', 'Мотылёк', null]]);
+});
+
+test('matching: the original beats slowed/remix copies and other songs; Cyrillic ↔ Latin', async () => {
+  const { scoreCandidate } = await import('../src/lib/music-import.js');
   const sp = { title: 'Положение', artists: ['Скриптонит'], duration_ms: 200000 };
-  const orig = matchScore(sp, { title: 'Положение', user: { username: 'Скриптонит' }, duration: 201000, access: 'playable' } as any);
-  const slowed = matchScore(sp, { title: 'Скриптонит - Положение (slowed + reverb)', user: { username: 'x' }, duration: 260000, access: 'playable' } as any);
-  const other = matchScore(sp, { title: 'Совсем другая песня', user: { username: 'y' }, duration: 180000, access: 'playable' } as any);
-  assert.ok(orig > 0.85 && orig > slowed && slowed > other, `${orig} ${slowed} ${other}`);
-  assert.ok(matchScore({ title: 'Тюльпан', artists: ['Rem Digga'], duration_ms: 0 }, { title: 'Рем Дигга - Тюльпан', duration: 1, access: 'playable' } as any) > 0.5, 'Cyrillic ↔ Latin');
-  const fake = (async (url: string) => new Response(JSON.stringify({ title: url.includes('AAAAAAAAAA') ? 'Kosandra' : 'Blinding Lights' }), { status: 200 })) as typeof fetch;
-  const l = await readList('https://open.spotify.com/track/AAAAAAAAAAAAAAAAAAAAAA\nhttps://open.spotify.com/track/BBBBBBBBBBBBBBBBBBBBBB\nThe Weeknd – Save Your Tears\n3. Miyagi & Andy Panda - Kosandra', fake);
-  assert.equal(l.items.length, 4);
-  assert.deepEqual(l.items[2], { title: 'Save Your Tears', artists: ['The Weeknd'], duration_ms: 0 });
-  assert.deepEqual(l.items[3].artists, ['Miyagi', 'Andy Panda']);
-  const r = await api(A)('POST', '/api/spotify/import', { url: 'https://example.com/whatever' });
-  assert.equal(r.status, 400); assert.equal(r.body.error, 'spotify_bad_link');
+  const orig = scoreCandidate(sp, { title: 'Положение', uploader: 'Скриптонит', duration_ms: 201000 });
+  const reup = scoreCandidate(sp, { title: 'Скриптонит - Положение', uploader: 'rapfan99', duration_ms: 199000 });
+  const slowed = scoreCandidate(sp, { title: 'Скриптонит - Положение (slowed + reverb)', uploader: 'x', duration_ms: 260000 });
+  const other = scoreCandidate(sp, { title: 'Совсем другая песня', uploader: 'Скриптонит', duration_ms: 180000 });
+  assert.equal(orig.match, 'original'); assert.equal(reup.match, 'reupload'); assert.equal(slowed.match, 'version');
+  assert.ok(orig.score > reup.score && reup.score > slowed.score && slowed.score > other.score, JSON.stringify([orig, reup, slowed, other]));
+  assert.ok(orig.score >= 0.9 && reup.score >= 0.62 && other.score < 0.3);
+  assert.ok(scoreCandidate({ title: 'Тюльпан', artists: ['Rem Digga'] }, { title: 'Тюльпан', uploader: 'Рем Дигга' }).match === 'original', 'Rem Digga ↔ Рем Дигга');
+  assert.ok(scoreCandidate({ title: 'Bohemian Rhapsody - Remastered 2011', artists: ['Queen'], duration_ms: 354000 }, { title: 'Bohemian Rhapsody', uploader: 'Queen Official', duration_ms: 355000 }).score > 0.9, 'remaster suffix ignored');
+});
+
+test('music import: 120-song list → original order, versions only as a fallback, library, no duplicates on re-import, retry, manual pick, resume', async () => {
+  const { q } = await import('../src/db/index.js');
+  const mi = await import('../src/lib/music-import.js');
+  const [bob] = await q(`SELECT id FROM users WHERE tg_id = 222`);
+  const N = 120;
+  const w = (i: number) => `zq${i}`;
+  const artist = (i: number) => `Band ${w(i)}`;
+  const sc = (id: number, title: string, user: string, dur = 200000, access = 'playable') => ({ id, title, duration: dur, permalink_url: `https://soundcloud.com/u/${id}`, artwork_url: null, access, user: { username: user } });
+  let searches = 0;
+  const fake = (async (url: any) => {
+    const u = String(url);
+    if (u.startsWith('https://secure.soundcloud.com/oauth/token')) return new Response(JSON.stringify({ access_token: 'tok', expires_in: 3600 }), { status: 200 });
+    if (u.startsWith('https://api.soundcloud.com/tracks?')) {
+      searches++;
+      const qy = new URL(u).searchParams.get('q') ?? '';
+      const i = Number(qy.match(/zq(\d+)/)?.[1] ?? -1);
+      if (i < 0 || i % 10 === 0) return new Response(JSON.stringify({ collection: [] }), { status: 200 });     // not on SoundCloud
+      const list = [sc(40000 + i, `Song ${w(i + 1)}`, artist(i)), sc(20000 + i, `${artist(i)} - Song ${w(i)} (slowed + reverb)`, 'slowfan', 260000)];
+      if (i % 10 === 2) list.push(sc(30000 + i, `${artist(i)} - Song ${w(i)}`, 'music_fan_ru'));                       // only a re-upload
+      else if (i % 10 !== 1) list.push(sc(10000 + i, `Song ${w(i)}`, artist(i)));                                      // the original (1 → only slowed)
+      return new Response(JSON.stringify({ collection: list }), { status: 200 });
+    }
+    return new Response('', { status: 404 });
+  }) as typeof fetch;
+  const items = Array.from({ length: N }, (_, i) => ({ title: `Song ${w(i)}`, artists: [artist(i)], duration_ms: 200000 }));
+  items.push({ title: 'Game Song 3', artists: ['Game Artist 3'], duration_ms: 200000 });             // already in Rubato's catalogue
+  const wait = async (id: string) => { for (let k = 0; k < 600; k++) { const r = await mi.getImportRow(id); if (r!.status === 'done' || r!.status === 'error') return r!; await new Promise((x) => setTimeout(x, 50)); } throw new Error('timeout'); };
+
+  const started = await mi.startImport(bob.id, { list: { name: 'Big list', items, total: items.length } }, { fetchImpl: fake });
+  const r = await wait(started.id);
+  assert.equal(r.status, 'done', r.error ?? '');
+  const by = (i: number) => r.items[i];
+  assert.equal(by(0).state, 'missing'); assert.equal(by(10).state, 'missing');
+  const tid = async (i: number) => (await q(`SELECT external_id, title, artist FROM tracks WHERE id=$1`, [by(i).track_id]))[0];
+  assert.equal((await tid(3)).external_id, String(10003)); assert.equal(by(3).match, 'original');
+  assert.equal((await tid(2)).external_id, String(30002)); assert.equal(by(2).match, 'reupload');
+  assert.equal((await tid(1)).external_id, String(20001)); assert.equal(by(1).match, 'version', 'slowed only when nothing else exists');
+  assert.equal(by(N).via, 'rubato', 'found in the catalogue first');
+  const reup = await tid(2); assert.equal(reup.title, `Song ${w(2)}`); assert.equal(reup.artist, artist(2), 'proper names from the list');
+  const v = await mi.importView(r, bob.id);
+  assert.equal(v.found, N + 1 - 12); assert.equal(v.missing, 12); assert.equal(v.in_library, v.found);
+  const pl = await q(`SELECT track_id FROM playlist_tracks WHERE playlist_id=$1 ORDER BY position`, [r.playlist_id]);
+  assert.deepEqual(pl.map((x: any) => x.track_id), r.items.filter((i) => i.state === 'found').map((i) => i.track_id), 'original order kept');
+  // re-import of the same list: same import + playlist, no duplicates, nothing searched again for found songs
+  const before = searches;
+  const again = await mi.startImport(bob.id, { list: { name: 'Big list', items, total: items.length } }, { fetchImpl: fake });
+  assert.equal(again.id, r.id);
+  const r2 = await wait(r.id);
+  assert.equal(r2.playlist_id, r.playlist_id);
+  assert.ok(searches - before <= 12 * 3, `only missing songs searched again (${searches - before})`);
+  assert.equal((await q(`SELECT count(*)::int n FROM playlist_tracks WHERE playlist_id=$1`, [r.playlist_id]))[0].n, pl.length);
+  assert.equal((await q(`SELECT count(*)::int n FROM playlists WHERE owner_id=$1 AND title='Big list'`, [bob.id]))[0].n, 1);
+  // manual pick for a missing song → lands in its original position
+  const cands = await mi.candidatesFor(r2.items[11], bob.id, fake);
+  assert.ok(cands.length > 0);
+  const picked = await mi.pickFor(r2, 10, { sc_id: '40010' }, (async (u: any) => (String(u).includes('/tracks/40010') ? new Response(JSON.stringify(sc(40010, 'Song zq11', artist(10))), { status: 200 }) : fake(u))) as typeof fetch);
+  const pl2 = await q(`SELECT track_id FROM playlist_tracks WHERE playlist_id=$1 ORDER BY position`, [r.playlist_id]);
+  assert.equal(pl2.length, pl.length + 1);
+  assert.equal(pl2.findIndex((x: any) => x.track_id === picked.items[10].track_id), 9, 'inserted where it was in the list');
+  // an import interrupted by a restart carries on
+  await q(`UPDATE music_imports SET status='matching', items=jsonb_set(items, '{5,state}', '"pending"') WHERE id=$1`, [r.id]);
+  await mi.runImport(r.id, { fetchImpl: fake });
+  const r3 = (await mi.getImportRow(r.id))!;
+  assert.equal(r3.status, 'done'); assert.equal(r3.items[5].state, 'found');
+  // HTTP: history, details with playable tracks, bad link
+  const hist = (await api(B)('GET', '/api/imports')).body;
+  assert.equal(hist.imports[0].id, r.id);
+  const det = (await api(B)('GET', `/api/imports/${r.id}`)).body;
+  assert.equal(det.items.length, N + 1); assert.ok(det.items[3].track.id);
+  assert.equal((await api(A)('GET', `/api/imports/${r.id}`)).status, 404, 'someone else’s import is hidden');
+  const bad = await api(A)('POST', '/api/imports', { url: 'https://example.com/whatever' });
+  assert.equal(bad.status, 400); assert.equal(bad.body.error, 'spotify_bad_link');
+  const choose = await api(A)('POST', '/api/imports', { text: JSON.stringify({ playlists: [{ name: 'A', items: [{ track: { trackName: 'x', artistName: 'y' } }] }, { name: 'B', items: [{ track: { trackName: 'z', artistName: 'w' } }] }] }), filename: 'Playlist1.json' });
+  assert.deepEqual(choose.body.choose.map((c: any) => c.name), ['A', 'B']);
 });

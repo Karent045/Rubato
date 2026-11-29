@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { clsx } from 'clsx';
 import { motion } from 'framer-motion';
-import { BarChart3, Clock, Disc3, Heart, Home, Library, Palette, Plus, Search, Settings, Shield, Sparkles, Upload, User, Users, Radio, Gamepad2, Trophy } from 'lucide-react';
+import { BarChart3, Clock, Disc3, Heart, Home, Library, Palette, Plus, Search, Settings, Shield, Sparkles, Upload, User, Users, Radio, Gamepad2, Trophy, ArrowDownToLine } from 'lucide-react';
 import { useAuth } from '@/store/auth';
 import { usePlayer } from '@/store/player';
 import { engine } from '@/lib/engine';
@@ -39,6 +39,7 @@ const NAV = [
   { href: '/stats', label: 'Статистика', icon: BarChart3 },
   { href: '/room/new', label: 'Слушать вместе', icon: Users },
   { href: '/game', label: 'Угадай мелодию', icon: Gamepad2 },
+  { href: '/import', label: 'Перенос из Spotify', icon: ArrowDownToLine },
   { href: '/achievements', label: 'Достижения', icon: Trophy },
   { href: '/appearance', label: 'Оформление', icon: Palette },
 ];

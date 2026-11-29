@@ -264,7 +264,8 @@ export async function saveSoundCloudTrack(ownerId: number, link: string, fetchIm
  * A track picked from SoundCloud search. Metadata is re-fetched from the official API (never trusted from the client).
  * The same SoundCloud track is stored once: everyone who plays it shares the same entry (if it is public).
  */
-export async function saveSoundCloudFromApi(userId: number, scId: string, addToLibrary: boolean, fetchImpl: typeof fetch = fetch, prefetched?: ScApiTrack) {
+/** names: proper title/artist (e.g. from a Spotify list) used when the track is stored for the first time. */
+export async function saveSoundCloudFromApi(userId: number, scId: string, addToLibrary: boolean, fetchImpl: typeof fetch = fetch, prefetched?: ScApiTrack, names?: { title: string; artist: string }) {
   if (!/^\d{1,20}$/.test(scId)) throw badRequest('Неверный id трека SoundCloud');
   const existing = await one<TrackRow>(`SELECT * FROM tracks WHERE external_provider='soundcloud' AND external_id=$1 AND status <> 'removed'
     AND (visibility='public' OR owner_id=$2) ORDER BY (owner_id=$2) DESC, created_at LIMIT 1`, [scId, userId]);
@@ -286,7 +287,7 @@ export async function saveSoundCloudFromApi(userId: number, scId: string, addToL
       }
       await q(`INSERT INTO tracks(id, owner_id, title, artist, cover_key, kind, source, source_url, embed, visibility, allow_save, status, duration_ms, genre, external_provider, external_id)
         VALUES ($1,$2,$3,$4,$5,'embed','soundcloud_embed',$6,$7,$8,true,'ready',$9,$10,'soundcloud',$11)`,
-        [id, userId, r.title.slice(0, 200), r.artist.slice(0, 200), coverKey, r.permalink_url,
+        [id, userId, (names?.title || r.title).slice(0, 200), (names?.artist || r.artist).slice(0, 200), coverKey, r.permalink_url,
           { provider: 'soundcloud', widget_url: r.widget_url, is_playlist: false, preview_only: r.preview_only }, await linkVisibility(userId),
           r.duration_ms, s.genre ? String(s.genre).slice(0, 40) : null, taken ? null : scId]);
       t = await one<TrackRow>('SELECT * FROM tracks WHERE id=$1', [id]);

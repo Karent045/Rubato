@@ -9,6 +9,7 @@ import { startWorker } from './jobs/worker.js';
 import { scheduleSoundCloudCuration } from './lib/sc-curate.js';
 import { reencodeLegacyBackgrounds } from './lib/backgrounds.js';
 import { createBot, setupBotProfile, watchMainApp } from './bot/index.js';
+import { resumeImports } from './lib/music-import.js';
 
 // Telegram allows only [A-Za-z0-9_-] in the webhook secret; hashing makes any configured value valid
 const webhookSecret = config.BOT_WEBHOOK_SECRET ? crypto.createHash('sha256').update(config.BOT_WEBHOOK_SECRET).digest('hex') : undefined;
@@ -28,6 +29,7 @@ async function main() {
   } else app.log.warn('BOT_TOKEN is not set — Telegram bot disabled (Mini App auth will also be unavailable)');
 
   await app.listen({ port: config.PORT, host: config.HOST });
+  if (config.NODE_ENV !== 'test') resumeImports().then((n) => n && app.log.info(`resumed ${n} music import(s)`)).catch(() => {});
   const worker = config.WORKER_ENABLED ? startWorker(config.WORKER_CONCURRENCY, (m) => app.log.info(m)) : null;
   if (config.WORKER_ENABLED && config.NODE_ENV !== 'test') {
     scheduleSoundCloudCuration((m) => app.log.info(m));
