@@ -172,12 +172,22 @@ export default async function adminRoutes(app: FastifyInstance) {
         uploads_enabled: z.boolean(), public_uploads_enabled: z.boolean(),
         max_upload_mb: z.number().int().min(1).max(2000), user_quota_mb: z.number().int().min(10).max(1_000_000),
         maintenance_message: z.string().max(500),
+        lyrics_external: z.boolean(),
         required_channel: z.string().trim().max(80).regex(/^(|@?[A-Za-z0-9_]{4,64}|https?:\/\/t\.me\/[A-Za-z0-9_]{4,64})$/, 'Укажите канал в виде @username'),
       }).partial().parse(req.body);
       for (const [k, v] of Object.entries(b)) await q('INSERT INTO settings(key, value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value', [k, JSON.stringify(v)]);
       invalidateSettings();
       await audit(req, 'settings', undefined, b);
       return Object.fromEntries((await q('SELECT key, value FROM settings')).map((s) => [s.key, s.value]));
+    });
+
+    // hide / show the LRCLIB text of one track (e.g. on a rights holder's request)
+    r.put('/api/admin/tracks/:id/lyrics-hidden', async (req) => {
+      const { id } = req.params as { id: string };
+      const { hidden } = z.object({ hidden: z.boolean() }).parse(req.body);
+      await q(`INSERT INTO lyrics_cache(track_id, status, hidden) VALUES ($1,'none',$2) ON CONFLICT (track_id) DO UPDATE SET hidden=EXCLUDED.hidden`, [id, hidden]);
+      await audit(req, hidden ? 'lyrics_hide' : 'lyrics_show', id);
+      return { ok: true, hidden };
     });
 
     // ---------- Ready-made catalog ----------

@@ -232,7 +232,7 @@ function SettingsTab() {
   useEffect(() => { if (data) setS(data); }, [data]);
   if (!s) return <Spinner />;
   const save = async () => {
-    try { await adm('/api/admin/settings', { method: 'PUT', body: { uploads_enabled: s.uploads_enabled, public_uploads_enabled: s.public_uploads_enabled, max_upload_mb: Number(s.max_upload_mb), user_quota_mb: Number(s.user_quota_mb), maintenance_message: s.maintenance_message ?? '', required_channel: s.required_channel ?? '' } }); toast('Настройки сохранены'); reload(); }
+    try { await adm('/api/admin/settings', { method: 'PUT', body: { uploads_enabled: s.uploads_enabled, public_uploads_enabled: s.public_uploads_enabled, max_upload_mb: Number(s.max_upload_mb), user_quota_mb: Number(s.user_quota_mb), maintenance_message: s.maintenance_message ?? '', required_channel: s.required_channel ?? '', lyrics_external: s.lyrics_external !== false } }); toast('Настройки сохранены'); reload(); }
     catch (e) { toastError(e); }
   };
   return (
@@ -241,6 +241,8 @@ function SettingsTab() {
       <Toggle checked={!!s.public_uploads_enabled} onChange={(v) => setS({ ...s, public_uploads_enabled: v })} label="Разрешить публичные треки" />
       <label className="block py-2"><span className="label mb-2 block">Максимальный размер файла, МБ</span><input type="number" className="input" value={s.max_upload_mb} onChange={(e) => setS({ ...s, max_upload_mb: e.target.value })} /></label>
       <label className="block py-2"><span className="label mb-2 block">Квота пользователя, МБ</span><input type="number" className="input" value={s.user_quota_mb} onChange={(e) => setS({ ...s, user_quota_mb: e.target.value })} /></label>
+      <label className="flex items-center justify-between gap-4 py-2"><span><span className="block font-semibold">Тексты песен из LRCLIB</span><span className="block text-xs text-fog">Открытая база текстов. Если правообладатель попросит — отключите здесь или скройте текст одного трека ниже.</span></span><input type="checkbox" className="h-5 w-5 accent-ember" checked={s.lyrics_external !== false} onChange={(e) => setS({ ...s, lyrics_external: e.target.checked })} /></label>
+      <LyricsHide />
       <label className="block py-2"><span className="label mb-2 block">Обязательная подписка на канал</span><input className="input" placeholder="@RubatoSy — оставьте пустым, чтобы отключить" value={s.required_channel ?? ''} onChange={(e) => setS({ ...s, required_channel: e.target.value })} /><span className="mt-1 block text-xs text-fog">Бот должен быть администратором этого канала — иначе Telegram не даёт проверить подписку (тогда пускаем всех).</span></label>
       <label className="block py-2"><span className="label mb-2 block">Сообщение о техработах</span><input className="input" value={s.maintenance_message ?? ''} onChange={(e) => setS({ ...s, maintenance_message: e.target.value })} /></label>
       <button onClick={save} className="btn-primary w-full">Сохранить</button>
@@ -423,5 +425,19 @@ function BackgroundsTab() {
       </div>
       {data && !data.length && <p className="text-sm text-fog">Пока нет своих фонов. Встроенные 9 анимированных фонов доступны всегда.</p>}
     </div>
+  );
+}
+
+function LyricsHide() {
+  const [id, setId] = useState('');
+  const run = async (hidden: boolean) => {
+    const tid = id.trim().split('/').pop() ?? '';
+    if (!tid) return;
+    try { await adm(`/api/admin/tracks/${encodeURIComponent(tid)}/lyrics-hidden`, { method: 'PUT', body: { hidden } }); toast(hidden ? 'Текст скрыт' : 'Текст снова показывается'); setId(''); } catch (e) { toastError(e); }
+  };
+  return (
+    <div className="py-2"><span className="label mb-2 block">Скрыть текст у трека</span>
+      <div className="flex gap-2"><input className="input" placeholder="ID трека или ссылка /track/…" value={id} onChange={(e) => setId(e.target.value)} />
+        <button type="button" onClick={() => run(true)} className="btn-ghost h-12">Скрыть</button><button type="button" onClick={() => run(false)} className="btn-ghost h-12">Вернуть</button></div></div>
   );
 }

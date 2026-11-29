@@ -923,3 +923,31 @@ test('music import: 120-song list → original order, versions only as a fallbac
   const choose = await api(A)('POST', '/api/imports', { text: JSON.stringify({ playlists: [{ name: 'A', items: [{ track: { trackName: 'x', artistName: 'y' } }] }, { name: 'B', items: [{ track: { trackName: 'z', artistName: 'w' } }] }] }), filename: 'Playlist1.json' });
   assert.deepEqual(choose.body.choose.map((c: any) => c.name), ['A', 'B']);
 });
+
+test('lyrics from LRCLIB: "Artist - Title" uploads split, namesakes rejected, slowed timings stretched, another cut → text without timings', async () => {
+  const { fetchLyrics, nameGuesses } = await import('../src/lib/lyrics.js');
+  assert.deepEqual(nameGuesses('Скриптонит - Положение [Official Video]', 'rapfan')[0], { artist: 'Скриптонит', title: 'Положение' });
+  assert.equal(nameGuesses('Из Окон - Zvonkiy & Rem Digga Tiktok version', 'x')[2].title, 'Из Окон');
+  const db: any[] = [
+    { id: 1, trackName: 'Положение', artistName: 'Скриптонит', duration: 221, instrumental: false, plainLyrics: 'Здесь я рос', syncedLyrics: '[00:10.00] Здесь я рос\n[00:20.00] и делал' },
+    { id: 2, trackName: 'Положение', artistName: 'Другой Певец', duration: 180, instrumental: false, plainLyrics: 'чужая песня', syncedLyrics: null },
+    { id: 3, trackName: 'Lo-fi Beat', artistName: 'Chill', duration: 120, instrumental: true, plainLyrics: null, syncedLyrics: null },
+  ];
+  const calls: string[] = [];
+  const fake = (async (url: any, init: any) => {
+    const u = new URL(String(url)); calls.push(u.pathname + u.search);
+    assert.match(init.headers['user-agent'], /Rubato/);
+    const tn = u.searchParams.get('track_name') ?? u.searchParams.get('q') ?? '';
+    if (u.pathname === '/api/get') { const h = db.find((d) => d.trackName === tn && d.artistName === u.searchParams.get('artist_name') && Math.abs(d.duration - Number(u.searchParams.get('duration'))) <= 2); return h ? Response.json(h) : new Response('{}', { status: 404 }); }
+    return Response.json(db.filter((d) => tn.includes(d.trackName)));
+  }) as typeof fetch;
+  const a = await fetchLyrics({ title: 'Скриптонит - Положение (prod. X)', artist: 'someone', duration_ms: 221_500 }, fake);
+  assert.equal(a.status, 'found'); assert.equal(a.synced?.[0].t, 10_000); assert.equal(a.plain, 'Здесь я рос');
+  const slowed = await fetchLyrics({ title: 'Скриптонит - Положение (slowed + reverb)', artist: 'x', duration_ms: 265_200 }, fake);
+  assert.ok(slowed.synced && Math.abs(slowed.synced[0].t - 12_000) < 50, 'timings stretched ×1.2');
+  const cut = await fetchLyrics({ title: 'Положение', artist: 'Скриптонит', duration_ms: 150_000 }, fake);
+  assert.equal(cut.status, 'found'); assert.equal(cut.synced, null, 'another length → no wrong highlighting');
+  const nobody = await fetchLyrics({ title: 'Положение', artist: 'Неизвестный', duration_ms: 100_000 }, fake);
+  assert.equal(nobody.status, 'none', 'a namesake by another artist is not taken');
+  assert.equal((await fetchLyrics({ title: 'Lo-fi Beat', artist: 'Chill', duration_ms: 120_000 }, fake)).status, 'instrumental');
+});

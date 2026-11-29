@@ -9,6 +9,7 @@ import { getTrackFor, getOwnTrack, canSave, VISIBLE_SQL, type TrackRow } from '.
 import { serializeTrack } from '../lib/serialize.js';
 import { badRequest, forbidden } from '../lib/errors.js';
 import { storage } from '../lib/storage/index.js';
+import { lyricsFor } from '../lib/lyrics.js';
 import { parseLrc, lrcToPlain } from '../lib/lrc.js';
 import { MOOD_IDS } from '../lib/moods.js';
 import { TRACK_COLS, TRACK_FROM } from '../lib/track-query.js';
@@ -68,11 +69,14 @@ export default async function trackRoutes(app: FastifyInstance) {
     return loadTrackFull(id, uid(req));
   });
 
-  // Lyrics: only from the owner (manual text or LRC). We never generate or scrape lyrics.
+  // Lyrics: the owner's own text first, otherwise LRCLIB (open lyrics database), cached per track.
   app.get('/api/tracks/:id/lyrics', { preHandler: optionalUser }, async (req) => {
     const { id } = req.params as { id: string };
     const t = await getTrackFor(id, req.user?.id ?? null);
-    return { plain: t.lyrics, synced: t.lyrics_synced, can_edit: req.user?.id === t.owner_id };
+    const can_edit = req.user?.id === t.owner_id;
+    if (t.lyrics || t.lyrics_synced) return { plain: t.lyrics, synced: t.lyrics_synced, can_edit, source: 'owner' };
+    const ext = await lyricsFor(t as any);
+    return { plain: ext?.plain ?? null, synced: ext?.synced ?? null, can_edit, source: ext ? 'lrclib' : null };
   });
   app.put('/api/tracks/:id/lyrics', { preHandler: requireUser }, async (req) => {
     const { id } = req.params as { id: string };
