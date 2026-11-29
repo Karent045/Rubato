@@ -808,3 +808,23 @@ test('«Слушать в Rubato» opens the Mini App directly once a Main Mini 
   assert.equal(shareLinks('game', 'g1').web, 'https://music.example.com/game?challenge=g1');
   setMainAppDetected(false);
 });
+
+test('Spotify import: links are recognised, matching prefers the original over slowed/remix copies, bad links are refused', async () => {
+  const { parseSpotify, matchScore, readList } = await import('../src/lib/spotify.js');
+  assert.deepEqual(parseSpotify('глянь https://open.spotify.com/intl-de/playlist/37i9dQZF1DXcBWIGoYBM5M?si=abc'), { kind: 'playlist', id: '37i9dQZF1DXcBWIGoYBM5M' });
+  assert.deepEqual(parseSpotify('spotify:track:11dFghVXANMlKmJXsNCbNl'), { kind: 'track', id: '11dFghVXANMlKmJXsNCbNl' });
+  assert.equal(parseSpotify('https://soundcloud.com/x/y'), null);
+  const sp = { title: 'Положение', artists: ['Скриптонит'], duration_ms: 200000 };
+  const orig = matchScore(sp, { title: 'Положение', user: { username: 'Скриптонит' }, duration: 201000, access: 'playable' } as any);
+  const slowed = matchScore(sp, { title: 'Скриптонит - Положение (slowed + reverb)', user: { username: 'x' }, duration: 260000, access: 'playable' } as any);
+  const other = matchScore(sp, { title: 'Совсем другая песня', user: { username: 'y' }, duration: 180000, access: 'playable' } as any);
+  assert.ok(orig > 0.85 && orig > slowed && slowed > other, `${orig} ${slowed} ${other}`);
+  assert.ok(matchScore({ title: 'Тюльпан', artists: ['Rem Digga'], duration_ms: 0 }, { title: 'Рем Дигга - Тюльпан', duration: 1, access: 'playable' } as any) > 0.5, 'Cyrillic ↔ Latin');
+  const fake = (async (url: string) => new Response(JSON.stringify({ title: url.includes('AAAAAAAAAA') ? 'Kosandra' : 'Blinding Lights' }), { status: 200 })) as typeof fetch;
+  const l = await readList('https://open.spotify.com/track/AAAAAAAAAAAAAAAAAAAAAA\nhttps://open.spotify.com/track/BBBBBBBBBBBBBBBBBBBBBB\nThe Weeknd – Save Your Tears\n3. Miyagi & Andy Panda - Kosandra', fake);
+  assert.equal(l.items.length, 4);
+  assert.deepEqual(l.items[2], { title: 'Save Your Tears', artists: ['The Weeknd'], duration_ms: 0 });
+  assert.deepEqual(l.items[3].artists, ['Miyagi', 'Andy Panda']);
+  const r = await api(A)('POST', '/api/spotify/import', { url: 'https://example.com/whatever' });
+  assert.equal(r.status, 400); assert.equal(r.body.error, 'spotify_bad_link');
+});

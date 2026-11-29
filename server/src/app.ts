@@ -24,6 +24,7 @@ import waveRoutes from './routes/wave.js';
 import gameRoutes from './routes/game.js';
 import achievementRoutes from './routes/achievements.js';
 import shareRoutes from './routes/share.js';
+import spotifyRoutes from './routes/spotify.js';
 
 export async function buildApp(opts: { logger?: boolean } = {}) {
   const app = Fastify({
@@ -66,6 +67,6 @@ export async function buildApp(opts: { logger?: boolean } = {}) {
   }
 
   for (const r of [authRoutes, meRoutes, trackRoutes, libraryRoutes, uploadRoutes, playlistRoutes, searchRoutes,
-    statsRoutes, socialRoutes, roomRoutes, adminRoutes, mediaRoutes, catalogRoutes, waveRoutes, gameRoutes, achievementRoutes, shareRoutes]) await app.register(r);
+    statsRoutes, socialRoutes, roomRoutes, adminRoutes, mediaRoutes, catalogRoutes, waveRoutes, gameRoutes, achievementRoutes, shareRoutes, spotifyRoutes]) await app.register(r);
   return app;
 }

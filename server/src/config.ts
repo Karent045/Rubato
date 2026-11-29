@@ -42,6 +42,8 @@ const schema = z.object({
   // Official SoundCloud API app (Artist Pro → soundcloud.com/you/apps). Enables search across SoundCloud.
   SOUNDCLOUD_CLIENT_ID: z.string().default(''),
   SOUNDCLOUD_CLIENT_SECRET: z.string().default(''),
+  SPOTIFY_CLIENT_ID: z.string().default(''),     // Spotify Web API (client credentials) — only to READ track lists for import
+  SPOTIFY_CLIENT_SECRET: z.string().default(''),
   ADMIN_USERNAME: z.string().default('admin'),
   ADMIN_PASSWORD_HASH: z.string().default(''), // bcrypt hash; generate with: npm run admin:hash -- <password>
   ADMIN_JWT_SECRET: z.string().min(16).default('dev-only-admin-secret-change-me!!'),

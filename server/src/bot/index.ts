@@ -7,6 +7,7 @@ import { Bot, InlineKeyboard, type Context } from 'grammy';
 import type { InlineQueryResultArticle } from 'grammy/types';
 import { config, shareLinks, setMainAppDetected, appLink } from '../config.js';
 import { achievementsOf } from '../lib/achievements.js';
+import { hasSpotifyLink, resolveSpotify, startImport } from '../lib/spotify.js';
 import { q, one } from '../db/index.js';
 import { upsertTgUser, createLoginToken, loginCheckCode } from '../routes/auth.js';
 import { resolveStartParam } from '../routes/social.js';
@@ -63,6 +64,32 @@ async function findMusic(query: string, limit = 8): Promise<Found[]> {
   return out;
 }
 const foundButton = (f: Found) => ({ text: `▶️ ${f.title} — ${f.artist}`.slice(0, 60), callback_data: f.kind === 'track' ? `tc:${f.id}` : `scc:${f.id}` });
+
+/** Spotify link / pasted list → find the same songs on SoundCloud; progress is shown by editing one message. */
+async function spotifyImport(ctx: Context, u: UserRow, text: string) {
+  const many = (text.match(/open\.spotify\.com\/(?:intl-[a-z-]+\/)?track\//g) ?? []).length > 1;
+  const link = many ? { text } : await resolveSpotify(text).catch(() => null);
+  if (!link) return ctx.reply('Не понял ссылку Spotify — пришлите ссылку на трек, альбом или плейлист.');
+  const msg = await ctx.reply('🟢 Читаю Spotify…');
+  const edit = (t: string, kb?: InlineKeyboard) => ctx.api.editMessageText(msg.chat.id, msg.message_id, t, { parse_mode: 'HTML', reply_markup: kb, link_preview_options: { is_disabled: true } }).catch(() => {});
+  const bar = (d: number, n: number) => { const k = n ? Math.round((d / n) * 10) : 0; return '▰'.repeat(k) + '▱'.repeat(10 - k); };
+  try {
+    const job = await startImport(u.id, link, {
+      onProgress: (j) => {
+        if (j.status === 'matching') edit(`🟢 <b>${esc(j.name || 'Spotify')}</b>\n\nИщу треки: ${bar(j.done, j.total)} ${j.done}/${j.total}\nНашлось: ${j.found}`);
+        else if (j.status === 'error') edit(`😕 ${esc(j.error ?? 'Не получилось')}`);
+        else if (j.status === 'done') {
+          if (!j.found) return edit(`😕 <b>${esc(j.name || 'Spotify')}</b>: не нашёл эти треки. Попробуйте поиск по названию.`);
+          if (j.kind === 'track' && j.track_ids[0]) return edit(`✅ <b>${esc(j.name)}</b> — нашёл и добавил в вашу медиатеку.`, appBtn('▶️ Слушать', `/track/${j.track_ids[0]}`));
+          const miss = j.missing.slice(0, 8).map((m) => `• ${esc(m.artist ? `${m.artist} — ${m.title}` : m.title)}`).join('\n');
+          edit(`✅ <b>${esc(j.name || 'Из Spotify')}</b> — перенесено <b>${j.found} из ${j.total}</b> треков в плей-лист.${j.missing.length ? `\n\nНе нашлись:\n${miss}${j.missing.length > 8 ? `\n…и ещё ${j.missing.length - 8}` : ''}` : ''}`,
+            j.playlist_id ? appBtn('▶️ Открыть плей-лист', `/playlist/${j.playlist_id}`) : undefined);
+        }
+      },
+    });
+    if (Date.now() - job.started > 1500) await edit(`⏳ Уже переношу «${esc(job.name || 'Spotify')}» — ${job.done}/${job.total}. Дождитесь окончания и пришлите ссылку снова.`);
+  } catch (e: any) { await edit(`😕 ${esc(e.message ?? 'Не получилось')}`); }
+}
 
 async function sendTrackCard(ctx: Context, u: UserRow, id: string) {
   let t: TrackRow;
@@ -165,6 +192,7 @@ const HELP = `🎧 <b>${config.APP_NAME}</b> — ваша музыкальная
 • Пришлите своё видео — извлеку звуковую дорожку
 • Пришлите ссылку на трек — он появится в медиатеке и будет играть прямо в приложении
 • Пришлите ссылку TikTok — найду этот звук и добавлю его в плеер
+• Ссылка Spotify на трек или список треков — перенесу их к вам
 • Пришлите ссылку на трек или плей-лист платформы — открою его
 • Напишите название песни — найду и добавлю в один тап
 • В любом чате: @${config.BOT_USERNAME} название — поделиться треком
@@ -485,6 +513,7 @@ export function createBot() {
     const text = ctx.message.text;
     const param = findPlatformParam(text);
     if (param && (await handleStartParam(ctx, u, param))) return;
+    if (hasSpotifyLink(text)) return spotifyImport(ctx, u, text);
     const sc = extractSoundCloudUrl(text);
     if (sc) {
       try {

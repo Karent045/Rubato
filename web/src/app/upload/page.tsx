@@ -17,14 +17,15 @@ import type { Playlist, Track, Visibility } from '@/lib/types';
 const ACCEPT = 'audio/*,video/*,.mp3,.m4a,.aac,.wav,.flac,.ogg,.opus,.mp4,.mov,.webm,.mkv';
 
 export default function UploadPage() {
-  const [tab, setTab] = useState<'file' | 'soundcloud' | 'tiktok'>('file');
+  const [tab, setTab] = useState<'file' | 'soundcloud' | 'tiktok' | 'spotify'>('file');
+  useEffect(() => { const t = new URLSearchParams(location.search).get('tab'); if (t === 'spotify' || t === 'tiktok' || t === 'soundcloud') setTab(t); }, []);
   const { data: cfg } = useApi<{ bot_username: string; max_upload_mb: number; uploads_enabled: boolean }>('/api/config');
   return (
     <div className="mx-auto max-w-3xl">
-      <PageTitle title="Добавить музыку" subtitle="Аудио, ваше видео, ссылка на трек или звук из TikTok" />
-      <div className="mb-5"><Segmented value={tab} onChange={setTab} options={[{ value: 'file', label: 'Файл или видео' }, { value: 'soundcloud', label: 'По ссылке' }, { value: 'tiktok', label: 'Звук из TikTok' }]} /></div>
+      <PageTitle title="Добавить музыку" subtitle="Аудио, ваше видео, ссылка на трек, звук из TikTok или плейлист из Spotify" />
+      <div className="mb-5"><Segmented value={tab} onChange={setTab} options={[{ value: 'file', label: 'Файл' }, { value: 'soundcloud', label: 'Ссылка' }, { value: 'tiktok', label: 'TikTok' }, { value: 'spotify', label: 'Spotify' }]} /></div>
       {cfg && !cfg.uploads_enabled && <div className="mb-4 rounded-2xl bg-ember/10 p-4 text-sm text-ember-200">Загрузка временно отключена администратором.</div>}
-      {tab === 'file' ? <FileUpload maxMb={cfg?.max_upload_mb ?? 100} /> : tab === 'soundcloud' ? <SoundCloud /> : <TikTok onUseFile={() => setTab('file')} />}
+      {tab === 'file' ? <FileUpload maxMb={cfg?.max_upload_mb ?? 100} /> : tab === 'soundcloud' ? <SoundCloud /> : tab === 'spotify' ? <SpotifyImport /> : <TikTok onUseFile={() => setTab('file')} />}
       {cfg && (
         <a href={`https://t.me/${cfg.bot_username}`} target="_blank" rel="noopener noreferrer" className="glass mt-6 flex items-center gap-4 rounded-3xl p-4 hover:bg-white/[0.07]">
           <span className="grid h-11 w-11 place-items-center rounded-2xl bg-ember/15 text-ember"><Send className="h-5 w-5" /></span>
@@ -272,6 +273,90 @@ function SoundCloud() {
               )}
             </>
           ) : <div className="flex gap-3 text-sm"><AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-ember" /><p className="text-fog-300">{res.explanation}</p></div>}
+        </motion.div>
+      )}
+    </div>
+  );
+}
+
+interface SpJob { id: string; status: 'reading' | 'matching' | 'done' | 'error'; kind: string; name: string; image: string | null; total: number; done: number; found: number; missing: { title: string; artist: string }[]; playlist_id: string | null; track_ids: string[]; error: string | null }
+
+/** Spotify link or a pasted list of tracks → the same songs found on SoundCloud (names only are read from Spotify). */
+function SpotifyImport() {
+  const [text, setText] = useState('');
+  const [job, setJob] = useState<SpJob | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [help, setHelp] = useState(false);
+  const running = job && (job.status === 'reading' || job.status === 'matching');
+  useEffect(() => {
+    if (!job || !running) return;
+    const t = setTimeout(async () => {
+      try { const j = await api<SpJob>(`/api/spotify/import/${job.id}`); setJob(j); if (j.status === 'done') { haptic('success'); invalidate('/api/playlists'); invalidate('/api/library'); } }
+      catch (e) { toastError(e); setJob(null); }
+    }, 1200);
+    return () => clearTimeout(t);
+  }, [job, running]);
+  const start = async () => {
+    setBusy(true);
+    try { setJob(await api<SpJob>('/api/spotify/import', { body: { url: text.trim() } })); } catch (e) { toastError(e); } finally { setBusy(false); }
+  };
+  const lines = text.trim() ? text.trim().split(/\r?\n/).filter((l) => l.trim()).length : 0;
+  const pct = job?.total ? Math.round((job.done / job.total) * 100) : 0;
+  return (
+    <div className="space-y-4">
+      {!job || job.status === 'error' ? (
+        <div className="glass space-y-4 rounded-[28px] p-5">
+          <div className="flex items-center gap-3">
+            <span className="grid h-11 w-11 place-items-center rounded-2xl bg-[#1ed760]/15 text-[#1ed760]"><Music2 className="h-5 w-5" /></span>
+            <div><div className="font-display font-bold">Перенести из Spotify</div><div className="text-sm text-fog">Найдём те же песни и соберём их в плей-лист</div></div>
+          </div>
+          {job?.status === 'error' && <div className="rounded-2xl bg-ember/10 p-3 text-sm text-ember-200">{job.error}</div>}
+          <textarea value={text} onChange={(e) => setText(e.target.value)} rows={lines > 1 ? 6 : 3}
+            placeholder={'Ссылка на трек, альбом или плейлист Spotify\n— или список треков (ссылки или «Исполнитель — Название» по строке)'}
+            className="input min-h-[96px] w-full resize-y py-3 leading-relaxed" aria-label="Ссылка или список треков Spotify" />
+          <button disabled={busy || text.trim().length < 3} onClick={start} className="btn-primary h-12 w-full">{busy ? <Spinner className="h-5 w-5 text-white" /> : lines > 1 ? `Перенести ${lines} треков` : 'Перенести'}</button>
+          <button onClick={() => setHelp(!help)} className="flex items-center gap-1.5 text-sm text-fog hover:text-white"><Info className="h-4 w-4" />Как перенести весь плейлист</button>
+          <AnimatePresence>{help && (
+            <motion.ol initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="list-decimal space-y-1.5 overflow-hidden pl-5 text-sm text-fog-300">
+              <li>Откройте плейлист в Spotify на компьютере.</li>
+              <li>Кликните по любому треку и нажмите <b>Ctrl+A</b> — выделятся все.</li>
+              <li>Нажмите <b>Ctrl+C</b> и вставьте сюда — это ссылки на треки.</li>
+              <li>Или просто пришлите ссылку на плейлист — если Spotify разрешит, перенесём целиком.</li>
+            </motion.ol>
+          )}</AnimatePresence>
+          <p className="text-xs text-fog-500">Из Spotify берутся только названия — сами треки находятся на SoundCloud. Что не найдётся, покажем списком.</p>
+        </div>
+      ) : (
+        <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="glass space-y-4 rounded-[28px] p-5">
+          <div className="flex items-center gap-4">
+            <Cover src={job.image} seed={job.id} className="h-16 w-16" rounded="rounded-2xl" />
+            <div className="min-w-0 flex-1">
+              <div className="text-xs font-bold uppercase tracking-wider text-[#1ed760]">{job.status === 'done' ? 'Готово' : job.status === 'reading' ? 'Читаю Spotify…' : 'Ищу треки…'}</div>
+              <div className="truncate font-display text-lg font-bold">{job.name || 'Из Spotify'}</div>
+              <div className="text-sm text-fog">{job.total ? `Нашлось ${job.found} из ${job.total}` : '…'}</div>
+            </div>
+          </div>
+          <div className="h-2 overflow-hidden rounded-full bg-white/[0.08]"><motion.div animate={{ width: `${job.status === 'done' ? 100 : pct}%` }} className="h-full rounded-full bg-gradient-to-r from-[#1ed760] to-ember" /></div>
+          {job.status === 'done' && (
+            <>
+              {job.found === 0 ? <p className="text-sm text-fog">Ни один трек не нашёлся 😕 Попробуйте поиск по названию.</p> : (
+                <div className="flex flex-wrap gap-2">
+                  {job.playlist_id && <Link href={`/playlist/${job.playlist_id}`} className="btn-primary h-11"><Play className="h-4 w-4 fill-current" />Открыть плей-лист</Link>}
+                  {!job.playlist_id && job.track_ids[0] && <Link href={`/track/${job.track_ids[0]}`} className="btn-primary h-11"><Play className="h-4 w-4 fill-current" />Слушать</Link>}
+                  <button onClick={() => { setJob(null); setText(''); }} className="btn-ghost h-11">Перенести ещё</button>
+                </div>
+              )}
+              {job.missing.length > 0 && (
+                <details className="rounded-2xl bg-white/[0.03] p-3 text-sm">
+                  <summary className="cursor-pointer text-fog">Не нашлись: {job.missing.length}</summary>
+                  <ul className="mt-2 space-y-1">{job.missing.map((m, i) => (
+                    <li key={i} className="flex items-center justify-between gap-2"><span className="truncate">{m.artist ? `${m.artist} — ${m.title}` : m.title}</span>
+                      <Link href={`/search?q=${encodeURIComponent(`${m.artist.split(',')[0] ?? ''} ${m.title}`.trim())}`} className="shrink-0 text-xs text-ember-200 underline">искать</Link></li>
+                  ))}</ul>
+                </details>
+              )}
+            </>
+          )}
         </motion.div>
       )}
     </div>
