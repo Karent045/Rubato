@@ -247,7 +247,8 @@ export async function runImport(id: string, o: { fetchImpl?: typeof fetch; relax
     await save(r, ['items', 'status', 'playlist_id']);
   } catch (e: any) {
     r.status = 'error'; r.error = e?.message ?? 'Ошибка импорта'; r.error_code = e?.code ?? 'import_failed';
-    await save(r, ['status', 'error', 'error_code', 'items']).catch(() => {});
+    if (e?.meta) Object.assign(r, { name: String(e.meta.name ?? '').slice(0, 120), owner: e.meta.owner ?? null, image: e.meta.image ?? null });   // show which playlist it was
+    await save(r, ['status', 'error', 'error_code', 'items', 'name', 'owner', 'image']).catch(() => {});
   } finally { running.delete(id); }
 }
 

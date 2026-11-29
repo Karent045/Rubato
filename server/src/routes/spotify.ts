@@ -8,7 +8,7 @@ import { parseListFile } from '../lib/import-formats.js';
 import { addAllToLibrary, candidatesFor, getImportRow, importView, pickFor, retryMissing, startImport, type ImportInput } from '../lib/music-import.js';
 
 /** Turns what the user sent (a link, pasted text or a file's content) into an import input — or a list of playlists to choose from. */
-export async function inputFrom(b: { url?: string; text?: string; filename?: string; pick?: number }): Promise<{ input?: ImportInput; choose?: { index: number; name: string; total: number }[] }> {
+export async function inputFrom(b: { url?: string; text?: string; filename?: string; pick?: number; name?: string }): Promise<{ input?: ImportInput; choose?: { index: number; name: string; total: number }[] }> {
   const raw = (b.text ?? b.url ?? '').trim();
   if (!raw) throw new HttpError(400, 'Пришлите ссылку или список треков', 'import_empty');
   const lines = raw.split(/\r?\n/).filter((l) => l.trim());
@@ -21,12 +21,14 @@ export async function inputFrom(b: { url?: string; text?: string; filename?: str
   const lists = parseListFile(raw, b.filename ?? '');
   if (!lists.length) throw new HttpError(400, 'Не нашёл в этом списке ни одного трека. Подойдут ссылки на треки Spotify, строки «Исполнитель — Название», CSV или JSON-файл.', 'import_unrecognised');
   if (lists.length > 1 && b.pick === undefined) return { choose: lists.map((l, i) => ({ index: i, name: l.name, total: l.total })) };
-  return { input: { list: lists[Math.min(lists.length - 1, b.pick ?? 0)] } };
+  const list = lists[Math.min(lists.length - 1, b.pick ?? 0)];
+  if (b.name?.trim() && lists.length === 1) list.name = b.name.trim().slice(0, 120);   // e.g. the name of a Spotify playlist that couldn't be read by link
+  return { input: { list } };
 }
 
 export default async function importRoutes(app: FastifyInstance) {
   const create = async (req: any) => {
-    const b = z.object({ url: z.string().max(200_000).optional(), text: z.string().max(8_000_000).optional(), filename: z.string().max(200).optional(), pick: z.number().int().min(0).optional(), to_library: z.boolean().optional() }).parse(req.body);
+    const b = z.object({ url: z.string().max(200_000).optional(), text: z.string().max(8_000_000).optional(), filename: z.string().max(200).optional(), pick: z.number().int().min(0).optional(), to_library: z.boolean().optional(), name: z.string().max(200).optional() }).parse(req.body);
     const r = await inputFrom(b);
     if (r.choose) return { choose: r.choose };
     try { return await importView(await startImport(uid(req), r.input!, { toLibrary: b.to_library }), uid(req)); }

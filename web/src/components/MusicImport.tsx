@@ -25,19 +25,20 @@ const artistsOf = (i: Pick<Item, 'artists'>) => i.artists.join(', ');
 
 export function MusicImport() {
   const [id, setId] = useState<string | null>(null);
+  const [prefill, setPrefill] = useState<{ name: string; image: string | null } | null>(null);
   useEffect(() => { const q = new URLSearchParams(location.search).get('id'); if (q && /^[A-Za-z0-9]{6,20}$/.test(q)) setId(q); }, []);
   const open = (x: string | null) => { setId(x); const u = new URL(location.href); if (x) u.searchParams.set('id', x); else u.searchParams.delete('id'); history.replaceState(null, '', u); };
   return (
     <AnimatePresence mode="wait">
-      {id ? <motion.div key={id} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}><Progress id={id} onNew={() => open(null)} /></motion.div>
-        : <motion.div key="form" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}><StartForm onStarted={open} /></motion.div>}
+      {id ? <motion.div key={id} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}><Progress id={id} onNew={(p) => { setPrefill(p ?? null); open(null); }} /></motion.div>
+        : <motion.div key="form" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}><StartForm onStarted={(x) => { setPrefill(null); open(x); }} prefill={prefill} /></motion.div>}
     </AnimatePresence>
   );
 }
 
 // ---------- start ----------
-function StartForm({ onStarted }: { onStarted: (id: string) => void }) {
-  const [mode, setMode] = useState<'link' | 'list' | 'file'>('link');
+function StartForm({ onStarted, prefill }: { onStarted: (id: string) => void; prefill: { name: string; image: string | null } | null }) {
+  const [mode, setMode] = useState<'link' | 'list' | 'file'>(prefill ? 'list' : 'link');
   const [link, setLink] = useState(''); const [text, setText] = useState('');
   const [file, setFile] = useState<{ name: string; text: string } | null>(null);
   const [toLib, setToLib] = useState(true);
@@ -50,7 +51,7 @@ function StartForm({ onStarted }: { onStarted: (id: string) => void }) {
     setBusy(true);
     try {
       const body = mode === 'link' ? { url: link.trim() } : mode === 'list' ? { text } : { text: file!.text, filename: file!.name };
-      const r = await api<Imp & { choose?: { index: number; name: string; total: number }[] }>('/api/imports', { body: { ...body, pick, to_library: toLib } });
+      const r = await api<Imp & { choose?: { index: number; name: string; total: number }[] }>('/api/imports', { body: { ...body, pick, to_library: toLib, ...(prefill && mode !== 'link' ? { name: prefill.name } : {}) } });
       if (r.choose) { setChoose(r.choose); return; }
       setChoose(null); haptic('medium'); onStarted(r.id);
     } catch (e) { toastError(e); } finally { setBusy(false); }
@@ -71,6 +72,12 @@ function StartForm({ onStarted }: { onStarted: (id: string) => void }) {
           <div><h2 className="font-display text-xl font-bold leading-tight sm:text-2xl">Перенести музыку из Spotify</h2>
             <p className="text-sm text-fog-300">Найдём те же песни и соберём их в плей-лист — в том же порядке</p></div>
         </div>
+        {prefill && mode !== 'link' && (
+          <div className="relative mt-4 flex items-center gap-3 rounded-2xl bg-white/[0.06] p-3">
+            <Cover src={prefill.image} seed={prefill.name} className="h-11 w-11" rounded="rounded-xl" />
+            <div className="min-w-0 text-sm"><div className="truncate font-semibold">{prefill.name}</div><div className="text-xs text-fog">Вставьте треки этого плейлиста — название и порядок сохранятся</div></div>
+          </div>
+        )}
         <div className="relative mt-5"><Segmented value={mode} onChange={setMode} options={[{ value: 'link', label: 'Ссылка' }, { value: 'list', label: 'Список' }, { value: 'file', label: 'Файл' }]} /></div>
         <div className="relative mt-4">
           {mode === 'link' && (
@@ -139,7 +146,7 @@ function StartForm({ onStarted }: { onStarted: (id: string) => void }) {
 }
 
 // ---------- progress & results ----------
-function Progress({ id, onNew }: { id: string; onNew: () => void }) {
+function Progress({ id, onNew }: { id: string; onNew: (prefill?: { name: string; image: string | null }) => void }) {
   const [d, setD] = useState<Imp | null>(null);
   const [tab, setTab] = useState<'all' | 'found' | 'missing'>('all');
   const [pickIdx, setPickIdx] = useState<number | null>(null);
@@ -192,7 +199,7 @@ function Progress({ id, onNew }: { id: string; onNew: () => void }) {
         {d.status === 'error' ? (
           <div className="mt-5 space-y-3">
             <p className="rounded-2xl bg-white/[0.06] p-4 text-sm leading-relaxed">{d.error}</p>
-            <button onClick={onNew} className="btn-primary h-12 w-full">Перенести списком или файлом</button>
+            <button onClick={() => onNew(d.name ? { name: d.name, image: d.image } : undefined)} className="btn-primary h-12 w-full">Перенести списком или файлом</button>
           </div>
         ) : (
           <>
@@ -218,7 +225,7 @@ function Progress({ id, onNew }: { id: string; onNew: () => void }) {
                 {d.found > 0 && (d.in_library >= d.found
                   ? <div className="flex h-12 items-center justify-center gap-2 rounded-full bg-white/[0.05] text-sm text-fog"><Check className="h-4 w-4 text-emerald-300" />Всё найденное в медиатеке</div>
                   : <button disabled={!!busy} onClick={() => act('lib', async () => { const r = await api<Imp & { added: number }>(`/api/imports/${d.id}/library`, { method: 'POST' }); toast(`Добавлено в медиатеку: ${r.added}`); invalidate('/api/library'); return r; })} className="btn-ghost h-12">{busy === 'lib' ? <Spinner className="h-4 w-4" /> : <Library className="h-4 w-4" />}Добавить всё в медиатеку</button>)}
-                <button onClick={onNew} className="btn-ghost h-12">Новый перенос</button>
+                <button onClick={() => onNew()} className="btn-ghost h-12">Новый перенос</button>
               </div>
             )}
           </>

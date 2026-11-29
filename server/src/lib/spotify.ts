@@ -58,7 +58,7 @@ async function api(path: string, fetchImpl: typeof fetch): Promise<any> {
   for (let attempt = 0; attempt < 3; attempt++) {
     const r = await fetchImpl(`https://api.spotify.com/v1${path}`, { headers: { authorization: `Bearer ${await token(fetchImpl)}` }, signal: AbortSignal.timeout(12_000) });
     if (r.status === 429) { await new Promise((res) => setTimeout(res, Math.min(8, Number(r.headers.get('retry-after') ?? 2)) * 1000)); continue; }
-    if (r.status === 401) { tok = null; continue; }
+    if (r.status === 401) { if (/user authentication/i.test(await r.clone().text().catch(() => ''))) throw new Error('user_auth'); tok = null; continue; }
     if (r.status === 403 && /premium/i.test(await r.clone().text().catch(() => ''))) throw new Error('premium');
     if (r.status === 404 || r.status === 403) throw Object.assign(new Error('not_found'), { status: r.status });
     if (!r.ok) throw new Error(`Spotify ответил ${r.status}`);
@@ -80,7 +80,8 @@ export async function oembedTrack(id: string, fetchImpl: typeof fetch = fetch) {
 }
 
 export const NEED_PREMIUM = 'Spotify сейчас не отдаёт содержимое плейлистов и альбомов сторонним приложениям (официальный API закрыт для этого приложения). Перенесите список треков: скопируйте их из Spotify на компьютере (Ctrl+A → Ctrl+C) или загрузите файл — CSV из Exportify или данные аккаунта Spotify.';
-export class SpotifyLocked extends Error { code = 'spotify_locked'; }
+export class SpotifyLocked extends Error { code = 'spotify_locked'; meta?: { name: string; owner: string | null; image: string | null; total: number }; }
+const PLAYLIST_LOCKED = (name: string) => `Spotify показывает треки плейлиста${name ? ` «${name}»` : ''} только его владельцу — сторонним приложениям список закрыт (правило Spotify с 2026 года). Перенесите его списком: откройте плейлист в Spotify на компьютере, Ctrl+A → Ctrl+C и вставьте во вкладку «Список». Или загрузите CSV из Exportify. Альбомы и отдельные треки переносятся по ссылке.`;
 
 /** Reads a track / album / playlist (names only). */
 export async function readSpotify(kind: SpotifyKind, id: string, fetchImpl: typeof fetch = fetch): Promise<SpList> {
@@ -101,17 +102,25 @@ export async function readSpotify(kind: SpotifyKind, id: string, fetchImpl: type
       while (next && items.length < MAX_IMPORT) { const p = await api(next.replace('https://api.spotify.com/v1', ''), fetchImpl); items.push(...p.items.map((t: any) => item(t, a.name)).filter(Boolean)); next = p.next; }
       return { kind, id, name: a.name, owner: (a.artists ?? []).map((x: any) => x.name).join(', ') || null, image: bestImage(a.images), items: items.slice(0, MAX_IMPORT), total: a.tracks?.total ?? items.length };
     }
-    const p = await api(`/playlists/${id}?fields=name,images,owner(display_name),tracks(total)`, fetchImpl);
+    const p = await api(`/playlists/${id}`, fetchImpl);
+    const meta = { name: String(p.name ?? ''), owner: p.owner?.display_name ?? null, image: bestImage(p.images), total: p.items?.total ?? p.tracks?.total ?? 0 };
     const items: SpItem[] = [];
     let off = 0;
-    while (items.length < MAX_IMPORT) {
-      const page = await api(`/playlists/${id}/tracks?limit=100&offset=${off}&fields=items(track(id,name,type,is_local,duration_ms,artists(name),album(name))),next`, fetchImpl);
-      items.push(...(page.items ?? []).map((x: any) => item(x.track)).filter(Boolean));
-      if (!page.next) break;
-      off += 100;
+    try {
+      while (items.length < MAX_IMPORT) {
+        // new endpoint (Feb 2026: /items with `item`), the old one as a fallback
+        const page = await api(`/playlists/${id}/items?limit=50&offset=${off}`, fetchImpl).catch(async (e) => { if (e.message === 'not_found' || e.status) return api(`/playlists/${id}/tracks?limit=50&offset=${off}`, fetchImpl); throw e; });
+        items.push(...(page.items ?? []).map((x: any) => item(x.item ?? x.track)).filter(Boolean));
+        if (!page.next) break;
+        off += 50;
+      }
+    } catch (e: any) {
+      if (e.message === 'not_found' || e.message === 'premium' || e.message === 'user_auth') throw Object.assign(new SpotifyLocked(PLAYLIST_LOCKED(meta.name)), { meta });
+      throw e;
     }
-    return { kind, id, name: p.name, owner: p.owner?.display_name ?? null, image: bestImage(p.images), items: items.slice(0, MAX_IMPORT), total: p.tracks?.total ?? items.length };
+    return { kind, id, name: meta.name, owner: meta.owner, image: meta.image, items: items.slice(0, MAX_IMPORT), total: meta.total || items.length };
   } catch (e: any) {
+    if (e instanceof SpotifyLocked) throw e;
     if (e.message === 'premium') { if (kind === 'track') return single(); throw new SpotifyLocked(NEED_PREMIUM); }
     if (e.message === 'not_found') {
       throw new Error(kind === 'playlist'
