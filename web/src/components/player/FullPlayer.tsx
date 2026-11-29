@@ -44,6 +44,7 @@ function FullPlayerInner() {
   const [now, setNow] = useState(Date.now());
   useEffect(() => { if (!sleepAt) return; const i = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(i); }, [sleepAt]);
   const mobilePanel = panel; // on phones the panel replaces artwork
+  const land = useLandscapePhone();
 
   const share = () => t.share ? open({ type: 'share', kind: 'track', title: t.title, subtitle: t.artist, links: t.share, cover: t.cover_url }) : open({ type: 'edit-track', track: t });
 
@@ -58,11 +59,44 @@ function FullPlayerInner() {
             <img src={t.cover_url} alt="" className="h-full w-full object-cover opacity-45 blur-[22px] saturate-150" />
           </div>
         )}
+        {(land || lyricsFull) && t.cover_url && (
+          <div className="absolute left-1/2 top-1/2 -ml-[20vmax] -mt-[20vmax] h-[40vmax] w-[40vmax]">
+            <img src={t.cover_url} alt="" className="lyr-ambient h-full w-full rounded-full object-cover opacity-60 blur-[14px] saturate-[1.8]" />
+          </div>
+        )}
         <div className="absolute -left-1/4 -top-1/4 hidden h-[70vh] w-[70vh] rounded-full bg-wine-500/50 blur-[120px] animate-float lg:block" />
         <div className="absolute -bottom-1/4 -right-1/4 hidden h-[60vh] w-[60vh] rounded-full bg-ember/20 blur-[140px] animate-float [animation-delay:-6s] lg:block" />
         <div className="absolute inset-0 bg-gradient-to-b from-ink/30 via-ink/60 to-ink" />
       </div>
 
+      {land ? (
+        <div className="relative flex h-full gap-6 pb-[calc(var(--safe-bottom)+6px)] pt-[calc(var(--content-top)+4px)]" style={{ paddingLeft: 'max(20px, env(safe-area-inset-left))', paddingRight: 'max(16px, env(safe-area-inset-right))' }}>
+          <div className="flex w-[44%] min-w-0 max-w-[460px] flex-col justify-center">
+            <div className="flex items-center gap-2">
+              <button onClick={() => setFull(false)} className="btn-icon h-9 w-9" aria-label="Свернуть"><ChevronDown className="h-6 w-6" /></button>
+              <div className="min-w-0 flex-1 truncate text-center text-xs text-fog">{context?.title ?? 'Сейчас играет'}</div>
+              <button onClick={() => open({ type: 'track-menu', track: t })} className="btn-icon h-9 w-9" aria-label="Ещё"><MoreHorizontal className="h-5 w-5" /></button>
+            </div>
+            <div className="mt-2 flex items-center gap-4">
+              <motion.div className="relative h-[30vh] w-[30vh] shrink-0" animate={{ scale: playing ? 1 : 0.92 }} transition={{ type: 'spring', stiffness: 200, damping: 20 }}>
+                <div className="absolute -inset-3 rounded-[26px] bg-ember/30 blur-2xl" style={{ opacity: playing ? 0.8 : 0.3 }} />
+                <Cover src={t.cover_url} seed={t.id} className="relative h-full w-full shadow-glow-lg" rounded="rounded-[20px]" />
+              </motion.div>
+              <div className="min-w-0 flex-1">
+                <h2 className="line-clamp-2 font-display text-xl font-bold leading-tight">{t.title}</h2>
+                <div className="truncate text-sm text-fog">{t.artist}</div>
+                <div className="mt-2 flex items-center gap-1"><LikeButton track={t} /><DislikeButton track={t} />
+                  <button onClick={() => setPanel(panel === 'queue' ? 'lyrics' : 'queue')} className={clsx('btn-icon h-9 w-9', panel === 'queue' && 'text-ember bg-ember/10')} aria-label="Очередь"><ListMusic className="h-5 w-5" /></button>
+                  <button onClick={share} className="btn-icon h-9 w-9" aria-label="Поделиться"><Share2 className="h-5 w-5" /></button></div>
+              </div>
+            </div>
+            {isSoundCloud(t) ? <><ScSlot /><div className="mt-2"><Waveform peaks={null} height={26} /></div><ScTapHint /></> : <div className="mt-2"><Waveform peaks={t.peaks} height={30} /></div>}
+            {error && <p className="mt-1 text-center text-xs text-ember-300">{error}</p>}
+            <div className="mt-1 origin-top scale-[.82]"><TransportControls /></div>
+          </div>
+          <div className="min-h-0 min-w-0 flex-1">{panel === 'queue' ? <Queue /> : <Lyrics track={t} size="side" />}</div>
+        </div>
+      ) : (
       <div className="relative mx-auto flex h-full max-w-6xl flex-col px-5 pt-[calc(var(--content-top)+8px)] pb-[calc(var(--safe-bottom)+14px)] sm:px-8">
         {/* header */}
         <div className="flex items-center justify-between gap-3 touch-none" onPointerDown={(e) => controls.start(e)}>
@@ -148,14 +182,29 @@ function FullPlayerInner() {
         </div>
       </div>
 
+      )}
+
       {/* phone: fullscreen lyrics */}
       <AnimatePresence>
         {lyricsFull && (
-          <motion.div className="fixed inset-0 z-[70] bg-ink/95 backdrop-blur-xl px-6 pt-[calc(var(--content-top)+20px)] pb-[calc(var(--safe-bottom)+20px)] lg:hidden" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-            <Lyrics track={t} big />
+          <motion.div className="fixed inset-0 z-[70] overflow-hidden bg-ink/80 backdrop-blur-xl px-6 pt-[calc(var(--content-top)+20px)] pb-[calc(var(--safe-bottom)+20px)] lg:hidden" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+            {t.cover_url && <div className="pointer-events-none absolute left-1/2 top-1/2 -ml-[20vmax] -mt-[20vmax] h-[40vmax] w-[40vmax] opacity-70"><img src={t.cover_url} alt="" className="lyr-ambient h-full w-full rounded-full object-cover blur-[14px] saturate-[1.8]" /></div>}
+            <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-ink/40 via-ink/30 to-ink/70" />
+            <div className="relative flex h-full flex-col">
+              <div className="mb-3 flex items-center gap-3 pr-24"><Cover src={t.cover_url} seed={t.id} className="h-12 w-12 shrink-0" rounded="rounded-xl" /><div className="min-w-0"><div className="truncate font-bold">{t.title}</div><div className="truncate text-sm text-fog">{t.artist}</div></div></div>
+              <div className="min-h-0 flex-1"><Lyrics track={t} big /></div>
+            </div>
           </motion.div>
         )}
       </AnimatePresence>
     </motion.div>
   );
+}
+
+/** A phone held sideways (landscape and not tall): lyrics get the right half of the screen. */
+function useLandscapePhone() {
+  const q = '(orientation: landscape) and (max-height: 560px)';
+  const [on, setOn] = useState(() => typeof window !== 'undefined' && window.matchMedia(q).matches);
+  useEffect(() => { const m = window.matchMedia(q); const f = () => setOn(m.matches); f(); m.addEventListener('change', f); return () => m.removeEventListener('change', f); }, []);
+  return on;
 }

@@ -29,4 +29,4 @@ export interface Me {
   counts: { library: number; uploads: number; playlists: number; favorites: number; listened_ms: number };
   share: ShareLinks;
 }
-export interface LyricLine { t: number; text: string }
+export interface LyricLine { t: number; text: string; words?: { t: number; w: string }[] }
