@@ -7,6 +7,7 @@ import { Bot, InlineKeyboard, type Context } from 'grammy';
 import type { InlineQueryResultArticle } from 'grammy/types';
 import { config, shareLinks, setMainAppDetected, appLink } from '../config.js';
 import { achievementsOf } from '../lib/achievements.js';
+import { MOODS } from '../lib/moods.js';
 import { hasSpotifyLink } from '../lib/spotify.js';
 import { onImportProgress, startImport, type ImportInput, type ImportRow } from '../lib/music-import.js';
 import { inputFrom } from '../routes/spotify.js';
@@ -216,6 +217,7 @@ const HELP = `🎧 <b>${config.APP_NAME}</b> — ваша музыкальная
 /music — открыть платформу
 /wave — моя волна
 /top — популярное сейчас
+/vibe — музыка под вайб: депрессия, КС2, качалка…
 /game — угадай мелодию
 /achievements — мои достижения
 /search — найти песню
@@ -272,7 +274,7 @@ export function createBot() {
     if (param === 'login') return sendLoginLink(ctx, u);
     if (param && (await handleStartParam(ctx, u, param))) return;
     const text = `Привет, ${esc(u.first_name || 'друг')}! 👋\n\n<b>${config.APP_NAME}</b> — вся музыка прямо в Telegram.\n\n🔎 Напишите название песни — найду\n🌊 «Моя волна» — бесконечный поток под ваш вкус\n💿 Плейлисты, подборки, живые фоны\n👥 Слушайте вместе с друзьями`;
-    const kb = appBtn('🎧 Открыть Rubato', '/').row().text('🔥 Популярное', 'top').text('🌊 Моя волна', 'wave').row().text('🎮 Угадай мелодию', 'game').text('❓ Что я умею', 'help');
+    const kb = appBtn('🎧 Открыть Rubato', '/').row().text('🥀 Вайбы', 'vibe').text('🌊 Моя волна', 'wave').row().text('🔥 Популярное', 'top').text('🎮 Угадай мелодию', 'game').row().text('❓ Что я умею', 'help');
     // banner is optional: if Telegram can't fetch it (e.g. local dev), fall back to text
     try { if (!canUseWebAppButtons()) throw 0; await ctx.replyWithPhoto(webAppUrl('/bot-banner.jpg'), { caption: text, parse_mode: 'HTML', reply_markup: kb }); }
     catch { await ctx.reply(text, { parse_mode: 'HTML', reply_markup: kb }); }
@@ -501,6 +503,17 @@ export function createBot() {
   });
   bot.command('top', async (ctx) => { if (await userOf(ctx)) await sendTop(ctx); });
   bot.command('wave', async (ctx) => { if (await userOf(ctx)) await sendWaveInfo(ctx); });
+  const sendVibes = async (ctx: Context) => {
+    const kb = new InlineKeyboard();
+    MOODS.forEach((m, i) => {
+      const label = `${m.emoji} ${m.title}`; const url = webAppUrl(`/mood/${m.id}?play=1`);
+      if (canUseWebAppButtons()) kb.webApp(label, url); else kb.url(label, url);
+      if (i % 2 === 1) kb.row();
+    });
+    await ctx.reply('🎧 <b>Выбери вайб</b>\n\nДепрессия, КС2, качалка или ночной дрифт — нажми, и музыка под настроение заиграет сразу, без конца.', { parse_mode: 'HTML', reply_markup: kb });
+  };
+  bot.command('vibe', async (ctx) => { if (await userOf(ctx)) await sendVibes(ctx); });
+  bot.callbackQuery('vibe', async (ctx) => { await ctx.answerCallbackQuery(); if (await userOf(ctx)) await sendVibes(ctx); });
   bot.command('game', async (ctx) => {
     if (!(await userOf(ctx))) return;
     await ctx.reply('🎮 <b>Угадай мелодию</b>\n\n10 отрывков по 15 секунд — выберите правильный трек из четырёх. Чем быстрее ответ, тем больше очков, серия правильных ответов умножает счёт.\n\nЛучший результат недели попадает в рейтинг 🏆',
@@ -643,6 +656,7 @@ export async function setupBotProfile(bot: Bot) {
     { command: 'music', description: '🎧 Открыть Rubato' },
     { command: 'wave', description: '🌊 Моя волна' },
     { command: 'top', description: '🔥 Популярное сейчас' },
+    { command: 'vibe', description: '🥀 Вайбы: депрессия, КС2, качалка…' },
     { command: 'game', description: '🎮 Угадай мелодию' },
     { command: 'achievements', description: '🏅 Мои достижения' },
     { command: 'search', description: '🔎 Найти песню' },

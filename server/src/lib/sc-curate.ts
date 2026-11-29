@@ -3,6 +3,7 @@
  * Runs in the background every 12 hours when SoundCloud credentials are set. Tracks are stored as
  * embedded SoundCloud entries owned by the catalog user (audio stays on SoundCloud).
  */
+import { MOODS } from './moods.js';
 import { q, one } from '../db/index.js';
 import { soundCloudSearchEnabled, searchSoundCloudRaw, type ScApiTrack } from './soundcloud-api.js';
 import { saveSoundCloudFromApi } from '../routes/upload.js';
@@ -12,17 +13,15 @@ import { logError } from './log.js';
 // What to search on SoundCloud for each mood ("hits" feeds the popular shelves).
 export const CURATED: Record<string, string[]> = {
   hits: ['русский рэп хиты', 'хиты 2026', 'russian rap', 'phonk', 'pop hits'],
-  focus: ['lofi study', 'deep focus music', 'lofi hip hop beats', 'ambient study'],
-  energy: ['energy music', 'русский поп хиты', 'upbeat pop', 'dance hits'],
-  calm: ['chill music', 'acoustic chill', 'relaxing piano', 'chillhop'],
-  night: ['night drive', 'synthwave', 'dark trap', 'ночной вайб'],
-  sad: ['грустные песни', 'sad songs', 'sad rap', 'грустный рэп'],
-  party: ['party hits', 'club mix', 'house music', 'вечеринка хиты'],
-  romance: ['love songs', 'песни о любви', 'r&b love', 'romantic'],
-  workout: ['workout music', 'gym phonk', 'workout rap', 'drift phonk'],
+  ...Object.fromEntries(MOODS.map((m) => [m.id, m.queries])),
 };
-const PER_MOOD = 30;
-const MIN_PLAYS = 5000; // skip obscure uploads
+export const CURATION_VERSION = 3;   // bump → re-curate right after deploy (new vibes)
+const PER_MOOD = 40;
+const songKey = (title: string) => title.toLowerCase().replace(/[([].*?[)\]]/g, ' ').replace(/\b(slowed|reverb|bass boosted|sped up|speed up|remix|prod\.?.*)$/g, ' ')
+  .split(/\s[-–—]\s/).pop()!.replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+// not music for a playlist: compilations, mashups, ringtones, speeches, Bollywood "full song" uploads
+const JUNK = /mashup|full song|full album|ringtone|status|speech|motivational speech|podcast|интервью|1 hour|1 час|10 hours|nonstop|non-stop|bollywood|punjabi|hindi|bewafa|jukebox|playlist|mix 20\d\d|megamix|попурри|детские|армейск|под гитару|про вдв|караоке|минусовка/i;
+const MIN_PLAYS = 3000; // skip obscure uploads
 
 let running = false;
 
@@ -39,11 +38,13 @@ export async function curateSoundCloud(log: (m: string) => void = console.log, f
         catch (e) { await logError('sc_curate.search', e, { query }); }
       }
       // full tracks only, most played first, at most 2 per artist so a mood isn't one uploader
-      const perArtist = new Map<string, number>();
+      const perArtist = new Map<string, number>(); const seenSong = new Set<string>();
       const picked = [...seen.values()]
-        .filter((t) => t.access === 'playable' && (t.playback_count ?? 0) >= MIN_PLAYS && t.duration > 60_000 && t.duration < 15 * 60_000)
+        .filter((t) => t.access === 'playable' && (t.playback_count ?? 0) >= MIN_PLAYS && t.duration > 60_000 && t.duration < 9 * 60_000 && !JUNK.test(`${t.title} ${t.user?.username ?? ''}`))
         .sort((a, b) => (b.playback_count ?? 0) - (a.playback_count ?? 0))
         .filter((t) => { const a = (t.user?.username ?? '').toLowerCase(); const n = perArtist.get(a) ?? 0; perArtist.set(a, n + 1); return n < 2; })
+        // one copy of a song (re-uploads and slowed copies of the same title count as the same song)
+        .filter((t) => { const k = songKey(t.title); if (!k || seenSong.has(k)) return false; seenSong.add(k); return true; })
         .slice(0, PER_MOOD);
       for (const s of picked) {
         try {
@@ -58,6 +59,13 @@ export async function curateSoundCloud(log: (m: string) => void = console.log, f
             [t.id, s.playback_count ?? 0, owner, mood, key]);
         } catch (e: any) { /* blocked / removed tracks are skipped */ }
       }
+      // the shelf follows the latest picks: tracks that dropped out leave the vibe
+      if (picked.length >= 10) {
+        const ids = (await q<{ id: string }>(`SELECT id FROM tracks WHERE external_provider='soundcloud' AND external_id = ANY($1::text[])`, [picked.map((p) => String(p.id))])).map((r) => r.id);
+        await q(`UPDATE tracks SET embed = jsonb_set(embed, '{curated}', (embed->'curated') - $1::text),
+            mood = CASE WHEN owner_id=$3 AND mood=$1 THEN NULL ELSE mood END
+          WHERE embed->'curated' ? $1 AND NOT (id = ANY($2::text[]))`, [key, ids, owner]);
+      }
       log(`soundcloud curate: ${key} → ${picked.length}`);
     }
   } finally { running = false; }
@@ -70,8 +78,10 @@ export function scheduleSoundCloudCuration(log: (m: string) => void = console.lo
   const tick = async () => {
     try {
       const last = await one<{ value: any }>(`SELECT value FROM settings WHERE key='sc_curated_at'`);
-      if (last?.value && Date.now() - new Date(last.value).getTime() < 12 * 3600_000) return;
+      const ver = await one<{ value: any }>(`SELECT value FROM settings WHERE key='sc_curated_v'`);
+      if (last?.value && Number(ver?.value ?? 1) >= CURATION_VERSION && Date.now() - new Date(last.value).getTime() < 12 * 3600_000) return;
       await q(`INSERT INTO settings(key, value) VALUES ('sc_curated_at', to_jsonb(now())) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`);
+      await q(`INSERT INTO settings(key, value) VALUES ('sc_curated_v', to_jsonb($1::int)) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, [CURATION_VERSION]);
       await curateSoundCloud(log);
     } catch (e) { await logError('sc_curate', e); }
   };

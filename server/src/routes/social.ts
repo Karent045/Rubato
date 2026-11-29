@@ -51,10 +51,10 @@ export default async function socialRoutes(app: FastifyInstance) {
 }
 
 export function resolveStartParam(param: string): { type: string; id: string; path: string } | null {
-  const m = /^(track|playlist|profile|room|upload|sc|game)_?([A-Za-z0-9-]*)$/.exec(param ?? '');
+  const m = /^(track|playlist|profile|room|upload|sc|game|vibe)_?([A-Za-z0-9-]*)$/.exec(param ?? '');
   if (!m) return null;
   const [, type, id] = m;
   if (type === 'sc' && !/^\d{1,20}$/.test(id)) return null;
-  const path = type === 'game' ? (id ? `/game?challenge=${id}` : '/game') : type === 'profile' ? `/u/${id}` : type === 'upload' ? '/upload' : type === 'sc' ? `/play/sc/${id}` : `/${type}/${id}`;
+  const path = type === 'vibe' ? `/mood/${id}?play=1` : type === 'game' ? (id ? `/game?challenge=${id}` : '/game') : type === 'profile' ? `/u/${id}` : type === 'upload' ? '/upload' : type === 'sc' ? `/play/sc/${id}` : `/${type}/${id}`;
   return { type, id, path };
 }

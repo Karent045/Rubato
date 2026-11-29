@@ -9,7 +9,8 @@ import { storage } from '../lib/storage/index.js';
 import { badRequest } from '../lib/errors.js';
 import { TRACK_COLS, TRACK_FROM } from '../lib/track-query.js';
 import { VISIBLE_SQL } from '../lib/access.js';
-import { MOODS } from '../lib/moods.js';
+import { MOODS, moodSql, publicMoods } from '../lib/moods.js';
+import { coverUrl } from '../lib/serialize.js';
 import { shareLinks } from '../config.js';
 import { readImagePart } from './upload.js';
 
@@ -79,7 +80,7 @@ export default async function meRoutes(app: FastifyInstance) {
     return { ok: true, shared: true };
   });
 
-  app.get('/api/moods', async () => MOODS);
+  app.get('/api/moods', async () => vibesWithCovers());
 
   app.get('/api/home', { preHandler: requireUser }, async (req) => {
     const me = uid(req);
@@ -124,7 +125,7 @@ export default async function meRoutes(app: FastifyInstance) {
       recommendations: recommendations.map((t) => serializeTrack(t, me)),
       playlists: playlists.map((p) => serializePlaylist(p, me)),
       catalog: catalog.map((t) => serializeTrack(t, me)),
-      moods: MOODS,
+      moods: await vibesWithCovers(),
     };
   });
 }
@@ -145,4 +146,18 @@ export async function recommend(me: number, limit: number) {
     WHERE t.visibility = 'public' AND t.status = 'ready' AND (t.kind = 'audio' OR t.source = 'soundcloud_embed') AND t.owner_id <> $1 AND NOT u.is_banned
       AND NOT EXISTS (SELECT 1 FROM library_items li WHERE li.user_id = $1 AND li.track_id = t.id)
     ORDER BY score DESC LIMIT $2`, [me, limit]);
+}
+
+/** Vibes for tiles: each with three covers of its most played tracks (cached for 10 minutes). */
+let vibeCache: { at: number; data: any[] } | null = null;
+export async function vibesWithCovers() {
+  if (vibeCache && Date.now() - vibeCache.at < 10 * 60_000) return vibeCache.data;
+  const data = await Promise.all(publicMoods().map(async (m) => {
+    const rows = await q<{ cover_key: string; n: number }>(`SELECT t.cover_key, count(*) OVER ()::int n FROM tracks t
+      WHERE ${moodSql('t', '$1')} AND t.status='ready' AND t.visibility='public' AND t.cover_key IS NOT NULL
+      ORDER BY coalesce((t.embed->>'sc_plays')::bigint, 0) + t.play_count * 1000 DESC LIMIT 3`, [m.id]);
+    return { ...m, covers: rows.map((r) => coverUrl(r.cover_key)), count: rows[0]?.n ?? 0 };
+  }));
+  vibeCache = { at: Date.now(), data };
+  return data;
 }

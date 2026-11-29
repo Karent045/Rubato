@@ -2,11 +2,12 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { q } from '../db/index.js';
 import { requireUser, uid } from '../lib/auth.js';
+import { notFound } from '../lib/errors.js';
 import { VISIBLE_SQL } from '../lib/access.js';
 import { serializePlaylist, serializeTrack, displayName, avatarUrl } from '../lib/serialize.js';
 import { TRACK_COLS, TRACK_FROM } from '../lib/track-query.js';
 import { PLAYLIST_COLS } from './me.js';
-import { MOODS, MOOD_IDS } from '../lib/moods.js';
+import { MOODS, MOOD_IDS, moodSql, normalizeMood, publicMoods } from '../lib/moods.js';
 
 export default async function searchRoutes(app: FastifyInstance) {
   app.get('/api/search', { preHandler: requireUser }, async (req) => {
@@ -60,11 +61,16 @@ export default async function searchRoutes(app: FastifyInstance) {
 
   // Mood Playlists: tracks tagged with a mood from your library + public catalogue
   app.get('/api/moods/:mood', { preHandler: requireUser }, async (req) => {
-    const mood = z.enum(MOOD_IDS).parse((req.params as any).mood);
+    const mood = normalizeMood(String((req.params as any).mood));
+    if (!mood) throw notFound('Такого вайба нет');
     const me = uid(req);
-    const rows = await q(`SELECT ${TRACK_COLS} FROM ${TRACK_FROM} WHERE t.mood = $2 AND (t.kind='audio' OR t.source='soundcloud_embed') AND t.status='ready' AND ${VISIBLE_SQL('t', '$1')}
+    const rows = await q(`SELECT ${TRACK_COLS} FROM ${TRACK_FROM} WHERE ${moodSql('t', '$2')} AND (t.kind='audio' OR t.source='soundcloud_embed') AND t.status='ready' AND ${VISIBLE_SQL('t', '$1')}
       AND (t.visibility='public' OR t.owner_id=$1 OR EXISTS (SELECT 1 FROM library_items li WHERE li.user_id=$1 AND li.track_id=t.id))
-      ORDER BY (EXISTS (SELECT 1 FROM library_items li WHERE li.user_id=$1 AND li.track_id=t.id)) DESC, random() LIMIT 100`, [me, mood]);
-    return { mood: MOODS.find((m) => m.id === mood), tracks: rows.map((r) => serializeTrack(r, me)) };
+      ORDER BY (EXISTS (SELECT 1 FROM library_items li WHERE li.user_id=$1 AND li.track_id=t.id)) DESC,
+        coalesce((t.embed->>'sc_plays')::bigint, 0) + t.play_count * 1000 DESC LIMIT 120`, [me, mood]);
+    const tracks = rows.map((r) => serializeTrack(r, me));
+    // a gentle shuffle that keeps the strongest tracks near the top
+    const mixed = tracks.map((t, i) => ({ t, k: i + Math.random() * 18 })).sort((a, b) => a.k - b.k).map((x) => x.t);
+    return { mood: publicMoods().find((m) => m.id === mood), tracks: mixed };
   });
 }

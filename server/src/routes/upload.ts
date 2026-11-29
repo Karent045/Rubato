@@ -16,7 +16,7 @@ import { getSettings } from '../lib/settings.js';
 import { serializeTrack } from '../lib/serialize.js';
 import { fetchTikTokMeta, isTikTokUrl, TIKTOK_EXPLANATION } from '../lib/tiktok.js';
 import { fetchSoundCloudMeta, extractSoundCloudUrl } from '../lib/soundcloud.js';
-import { MOOD_IDS } from '../lib/moods.js';
+import { MOOD_IDS, moodInput } from '../lib/moods.js';
 import { linkVisibility, type TrackRow } from '../lib/access.js';
 import { tiktokSoundQuery } from '../lib/tiktok.js';
 import { soundCloudSearchEnabled, searchSoundCloud, getSoundCloudTrack, toResult, type ScApiTrack } from '../lib/soundcloud-api.js';
@@ -114,7 +114,7 @@ export default async function uploadRoutes(app: FastifyInstance) {
       if (!gotFile) throw badRequest('Выберите аудио- или видеофайл');
       const f = z.object({
         title: z.string().max(200).optional(), artist: z.string().max(200).optional(), album: z.string().max(200).optional(),
-        mood: z.enum(MOOD_IDS).optional().or(z.literal('').transform(() => undefined)),
+        mood: moodInput.optional().or(z.literal('').transform(() => undefined)),
         visibility: z.enum(['private', 'unlisted', 'public']).default('private'),
         allow_save: z.enum(['true', 'false']).default('true'),
         rights_confirmed: z.literal('true', { message: 'Подтвердите, что у вас есть права на этот файл' }),

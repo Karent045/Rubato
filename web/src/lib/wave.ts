@@ -9,12 +9,12 @@ import type { Track } from './types';
 
 export const isWave = (mood?: string | null) => { const c = usePlayer.getState().context; return c?.type === 'wave' && (mood === undefined || (c.id ?? null) === (mood ?? null)); };
 
-export async function startWave(mood?: string | null) {
+export async function startWave(mood?: string | null, title?: string) {
   try {
     haptic('medium');
     const r = await api<{ items: Track[] }>(`/api/wave?limit=10${mood ? `&mood=${mood}` : ''}`);
     if (!r.items.length) { toast('Пока не из чего собрать волну — послушайте пару треков или откройте каталог', 'info'); return; }
-    usePlayer.getState().playTracks(r.items, 0, { type: 'wave', id: mood ?? undefined, title: 'Моя волна' });
+    usePlayer.getState().playTracks(r.items, 0, { type: 'wave', id: mood ?? undefined, title: title ? `Вайб: ${title}` : 'Моя волна' });
   } catch (e) { toastError(e); }
 }
 

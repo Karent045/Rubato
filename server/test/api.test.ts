@@ -163,7 +163,7 @@ test('upload: user-entered title wins, WAV is transcoded to AAC/M4A, custom cove
   assert.equal(t.status, 'ready', t.error);
   assert.equal(t.title, 'Мой трек');
   assert.equal(t.format, 'm4a');
-  assert.equal(t.mood, 'calm');
+  assert.equal(t.mood, 'sleep', 'old «calm» → vibe «Перед сном»');
   assert.ok(t.cover_url);
   ids.wav = t.id;
 });
@@ -436,7 +436,7 @@ test('quota: uploads blocked over the per-user limit', async () => {
 test('catalog: Jamendo track imported with license, mood from tags, dedup, visible to everyone', async () => {
   const { importJamendoTrack, moodFromTags, licenseName } = await import('../src/lib/catalog.js');
   assert.equal(moodFromTags(['electronic', 'dance']), 'party');
-  assert.equal(moodFromTags(['ambient', 'relaxing']), 'calm');
+  assert.equal(moodFromTags(['ambient', 'relaxing']), 'sleep');
   assert.equal(licenseName('http://creativecommons.org/licenses/by-nc-sa/3.0/'), 'CC BY-NC-SA 3.0');
   const mp3 = fs.readFileSync(files.mp3); const png = fs.readFileSync(files.cover);
   const fakeFetch = (async (url: string) => new Response(String(url).includes('.png') ? png : mp3, { status: 200 })) as unknown as typeof fetch;
@@ -950,4 +950,22 @@ test('lyrics from LRCLIB: "Artist - Title" uploads split, namesakes rejected, sl
   const nobody = await fetchLyrics({ title: 'Положение', artist: 'Неизвестный', duration_ms: 100_000 }, fake);
   assert.equal(nobody.status, 'none', 'a namesake by another artist is not taken');
   assert.equal((await fetchLyrics({ title: 'Lo-fi Beat', artist: 'Chill', duration_ms: 120_000 }, fake)).status, 'instrumental');
+});
+
+test('vibes: «Депрессия», «КС2»… — curated picks and tagged tracks, old mood links still work, the list hides search queries', async () => {
+  const { q } = await import('../src/db/index.js');
+  const list = (await api(A)('GET', '/api/moods')).body;
+  assert.ok(list.length >= 12);
+  const ids = list.map((m: any) => m.id);
+  for (const id of ['depression', 'cs2', 'gym', 'drift']) assert.ok(ids.includes(id), id);
+  assert.ok(list.every((m: any) => m.emoji && m.title && !('queries' in m) && Array.isArray(m.covers)));
+  const [t] = await q(`SELECT id FROM tracks WHERE source='soundcloud_embed' AND status='ready' AND visibility='public' LIMIT 1`);
+  await q(`UPDATE tracks SET embed = embed || '{"curated":["cs2"]}'::jsonb WHERE id=$1`, [t.id]);
+  const cs = (await api(A)('GET', '/api/moods/cs2')).body;
+  assert.equal(cs.mood.title, 'КС2'); assert.ok(cs.tracks.some((x: any) => x.id === t.id), 'curated pick is on the shelf');
+  const old = await api(A)('GET', '/api/moods/sad');
+  assert.equal(old.status, 200); assert.equal(old.body.mood.id, 'depression', 'old «Меланхолия» link → «Депрессия»');
+  assert.equal((await api(A)('GET', '/api/moods/nope')).status, 404);
+  const w = (await api(A)('GET', '/api/wave?mood=cs2&limit=5')).body;
+  assert.ok(Array.isArray(w.items));
 });

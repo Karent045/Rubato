@@ -12,7 +12,7 @@ import { HttpError, badRequest, notFound } from '../lib/errors.js';
 import { newId } from '../lib/ids.js';
 import { serializeTrack, displayName, avatarUrl } from '../lib/serialize.js';
 import { TRACK_COLS, TRACK_FROM } from '../lib/track-query.js';
-import { MOOD_IDS } from '../lib/moods.js';
+import { MOOD_IDS, moodSql } from '../lib/moods.js';
 import { shareLinks } from '../config.js';
 
 export const ROUNDS = 10;
@@ -36,7 +36,7 @@ async function pool(me: number, mode: string): Promise<PoolRow[]> {
         UNION SELECT track_id FROM (SELECT track_id FROM plays WHERE user_id=$1 ORDER BY started_at DESC LIMIT 300) p)`, [me]);
   }
   if (MOOD_IDS.includes(mode as any)) {
-    return q<PoolRow>(`SELECT ${cols} FROM ${TRACK_FROM} WHERE ${PLAYABLE} AND t.visibility='public' AND t.mood=$1
+    return q<PoolRow>(`SELECT ${cols} FROM ${TRACK_FROM} WHERE ${PLAYABLE} AND t.visibility='public' AND ${moodSql('t', '$1')}
       ORDER BY coalesce((t.embed->>'sc_plays')::bigint, 0) + t.play_count * 1000 DESC LIMIT 150`, [mode]);
   }
   // hits: the most played public music right now

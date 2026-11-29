@@ -11,7 +11,7 @@ import { badRequest, forbidden } from '../lib/errors.js';
 import { storage } from '../lib/storage/index.js';
 import { lyricsFor } from '../lib/lyrics.js';
 import { parseLrc, lrcToPlain } from '../lib/lrc.js';
-import { MOOD_IDS } from '../lib/moods.js';
+import { MOOD_IDS, moodInput } from '../lib/moods.js';
 import { TRACK_COLS, TRACK_FROM } from '../lib/track-query.js';
 import { readImagePart } from './upload.js';
 import { saveImage } from '../lib/images.js';
@@ -40,7 +40,7 @@ export default async function trackRoutes(app: FastifyInstance) {
     const b = z.object({
       title: z.string().trim().min(1).max(200), artist: z.string().trim().min(1).max(200),
       album: z.string().trim().max(200).nullable(), genre: z.string().trim().max(60).nullable(),
-      mood: z.enum(MOOD_IDS).nullable(), visibility: z.enum(['private', 'unlisted', 'public']), allow_save: z.boolean(),
+      mood: moodInput.nullable(), visibility: z.enum(['private', 'unlisted', 'public']), allow_save: z.boolean(),
       rights_note: z.string().max(500).nullable(),
     }).partial().parse(req.body);
     if (t.source === 'tiktok_embed' && b.visibility && b.visibility !== 'private') throw badRequest('Ссылки TikTok остаются приватными закладками');

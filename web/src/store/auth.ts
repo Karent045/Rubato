@@ -14,10 +14,11 @@ interface AuthState {
 
 function routeFromStartParam(p: string | null): string | null {
   if (!p) return null;
-  const page: Record<string, string> = { game: '/game', wave: '/?wave=1', wrapped: '/wrapped', achievements: '/achievements', search: '/search' };
+  const page: Record<string, string> = { game: '/game', vibe: '/search', wave: '/?wave=1', wrapped: '/wrapped', achievements: '/achievements', search: '/search' };
   if (page[p]) return page[p];
-  const m = /^(track|playlist|profile|room|upload|sc|game)_?([A-Za-z0-9-]*)$/.exec(p);
+  const m = /^(track|playlist|profile|room|upload|sc|game|vibe)_?([A-Za-z0-9-]*)$/.exec(p);
   if (!m) return null;
+  if (m[1] === 'vibe') return m[2] ? `/mood/${m[2]}?play=1` : '/search';
   return m[1] === 'game' ? `/game?challenge=${m[2]}` : m[1] === 'profile' ? `/u/${m[2]}` : m[1] === 'upload' ? '/upload' : m[1] === 'sc' ? `/play/sc/${m[2]}` : `/${m[1]}/${m[2]}`;
 }
 

@@ -19,7 +19,7 @@ export interface Playlist {
   play_count: number; owner: { id: number; name: string | null }; is_owner: boolean; created_at: string; updated_at: string; share: ShareLinks;
   tracks?: Track[];
 }
-export interface Mood { id: string; title: string; subtitle: string; colors: [string, string] }
+export interface Mood { id: string; title: string; subtitle: string; colors: [string, string]; emoji?: string; covers?: (string | null)[]; count?: number }
 export interface Me {
   subscription?: { required: boolean; subscribed: boolean; channel: string | null; url: string | null };
   id: number; tg_id: number; name: string; first_name: string; username: string | null; bio: string | null; avatar_url: string | null;

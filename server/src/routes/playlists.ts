@@ -7,7 +7,7 @@ import { serializePlaylist, serializeTrack } from '../lib/serialize.js';
 import { badRequest, forbidden } from '../lib/errors.js';
 import { newId } from '../lib/ids.js';
 import { TRACK_COLS, TRACK_FROM } from '../lib/track-query.js';
-import { MOOD_IDS } from '../lib/moods.js';
+import { MOOD_IDS, moodInput } from '../lib/moods.js';
 import { saveImage } from '../lib/images.js';
 import { storage } from '../lib/storage/index.js';
 import { scheduleCollage } from '../jobs/collage.js';
@@ -28,7 +28,7 @@ const meta = z.object({
   description: z.string().trim().max(1000).nullable().optional(),
   visibility: z.enum(['private', 'unlisted', 'public']).default('private'),
   kind: z.enum(['playlist', 'collection']).default('playlist'),
-  mood: z.enum(MOOD_IDS).nullable().optional(),
+  mood: moodInput.nullable().optional(),
 });
 
 export default async function playlistRoutes(app: FastifyInstance) {

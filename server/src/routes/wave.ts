@@ -11,8 +11,8 @@ import { q, one } from '../db/index.js';
 import { requireUser, uid } from '../lib/auth.js';
 import { serializeTrack } from '../lib/serialize.js';
 import { TRACK_COLS, TRACK_FROM } from '../lib/track-query.js';
-import { MOOD_IDS } from '../lib/moods.js';
-import { soundCloudSearchEnabled, relatedSoundCloud, scIdFromWidget } from '../lib/soundcloud-api.js';
+import { MOODS, moodSql as vibeSql, normalizeMood } from '../lib/moods.js';
+import { soundCloudSearchEnabled, relatedSoundCloud, scIdFromWidget, searchSoundCloudRaw } from '../lib/soundcloud-api.js';
 import { saveSoundCloudFromApi } from './upload.js';
 import { catalogOwnerId } from '../lib/catalog.js';
 
@@ -21,7 +21,7 @@ const PLAYABLE = `t.status='ready' AND (t.kind='audio' OR (t.source='soundcloud_
 
 export async function waveBatch(me: number, opts: { exclude: string[]; mood?: string; limit: number }, log?: (m: string) => void) {
   const ex = opts.exclude.slice(-300);
-  const moodSql = opts.mood ? `AND t.mood = $4` : '';
+  const moodFilter = opts.mood ? `AND ${vibeSql('t', '$4')}` : '';
   const params: unknown[] = [me, ex, opts.limit * 3]; if (opts.mood) params.push(opts.mood);
   // (2) taste-matched tracks already in Rubato
   const taste = await q(`WITH taste AS (
@@ -36,7 +36,7 @@ export async function waveBatch(me: number, opts: { exclude: string[]; mood?: st
       + ln(1 + coalesce((t.embed->>'sc_plays')::bigint, 0) / 10000.0 + t.play_count) * 0.6
       + random() * 4 ) AS score
     FROM ${TRACK_FROM}
-    WHERE ${PLAYABLE} AND (t.visibility='public' OR t.owner_id=$1) AND NOT (t.id = ANY($2::text[])) ${moodSql}
+    WHERE ${PLAYABLE} AND (t.visibility='public' OR t.owner_id=$1) AND NOT (t.id = ANY($2::text[])) ${moodFilter}
       AND NOT EXISTS (SELECT 1 FROM track_feedback tf WHERE tf.user_id=$1 AND tf.track_id=t.id AND tf.value < 0)
       AND NOT EXISTS (SELECT 1 FROM plays p WHERE p.user_id=$1 AND p.track_id=t.id AND p.started_at > now() - interval '3 hours')
     ORDER BY score DESC LIMIT $3`, params);
@@ -60,6 +60,27 @@ export async function waveBatch(me: number, opts: { exclude: string[]; mood?: st
     } catch (e: any) { log?.(`wave related failed: ${e.message}`); }
   }
 
+  // a vibe never runs dry: when its shelf is played through, pull fresh tracks for it from SoundCloud
+  if (opts.mood && taste.length < opts.limit && soundCloudSearchEnabled()) {
+    const vibe = MOODS.find((m) => m.id === opts.mood);
+    if (vibe) {
+      try {
+        const owner = await catalogOwnerId(); const got: string[] = [];
+        const qy = vibe.queries[Math.floor(Math.random() * vibe.queries.length)];
+        const found = (await searchSoundCloudRaw(qy, 40, fetch, Math.floor(Math.random() * 4) * 40).catch(() => []))
+          .filter((r) => r.access === 'playable' && (r.playback_count ?? 0) > 1500 && r.duration > 60_000 && r.duration < 12 * 60_000);
+        for (const r of found.slice(0, opts.limit * 2)) {
+          const t = await saveSoundCloudFromApi(owner, String(r.id), false, fetch, r).catch(() => null);
+          if (!t || ex.includes(t.id)) continue;
+          await q(`UPDATE tracks SET embed = embed || jsonb_build_object('curated', (SELECT jsonb_agg(DISTINCT x) FROM jsonb_array_elements_text(coalesce(embed->'curated','[]'::jsonb) || to_jsonb($2::text)) x)) WHERE id=$1`, [t.id, vibe.id]);
+          got.push(t.id);
+        }
+        if (got.length) taste.push(...await q(`SELECT ${TRACK_COLS} FROM ${TRACK_FROM} WHERE t.id = ANY($2::text[]) AND ${PLAYABLE}
+          AND NOT EXISTS (SELECT 1 FROM track_feedback tf WHERE tf.user_id=$1 AND tf.track_id=t.id AND tf.value < 0)`, [me, got]));
+      } catch (e: any) { log?.(`wave vibe refill failed: ${e.message}`); }
+    }
+  }
+
   // mix: similar first, then taste; nothing twice (same song title), at most 2 per artist per batch
   const out: any[] = []; const seenT = new Set<string>(); const perArtist = new Map<string, number>();
   const take = (t: any) => {
@@ -75,7 +96,7 @@ export async function waveBatch(me: number, opts: { exclude: string[]; mood?: st
 
 export default async function waveRoutes(app: FastifyInstance) {
   app.get('/api/wave', { preHandler: requireUser, config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (req) => {
-    const p = z.object({ exclude: z.string().max(8000).optional(), mood: z.enum(MOOD_IDS).optional(), limit: z.coerce.number().int().min(1).max(25).default(10) }).parse(req.query);
+    const p = z.object({ exclude: z.string().max(8000).optional(), mood: z.string().max(30).optional().transform((m) => normalizeMood(m) ?? undefined), limit: z.coerce.number().int().min(1).max(25).default(10) }).parse(req.query);
     const me = uid(req);
     const rows = await waveBatch(me, { exclude: (p.exclude ?? '').split(',').filter(Boolean), mood: p.mood, limit: p.limit }, (m) => req.log.warn(m));
     return { items: rows.map((r) => serializeTrack(r, me)) };

@@ -8,6 +8,7 @@ import { useUI } from '@/store/ui';
 import { Cover, EqBars, ErrorBox, SectionHead, Shelf, Skeleton, Empty } from '@/components/ui';
 import { WaveCard } from '@/components/WaveCard';
 import { HomeFunRow } from '@/components/StreakCard';
+import { VibeTile } from '@/components/VibeTile';
 import { useEffect } from 'react';
 import { startWave } from '@/lib/wave';
 import { TrackCard, PlaylistCard } from '@/components/Cards';
@@ -62,18 +63,8 @@ export default function HomePage() {
         <Shelf>{data.recent.map((t, i) => <TrackCard key={t.id} track={t} list={data.recent} index={i} ctx={{ type: 'history', title: 'Недавно прослушанные' }} />)}</Shelf></section>}
 
       <section>
-        <SectionHead title="Под настроение" />
-        <Shelf>
-          {data.moods.map((m, i) => (
-            <motion.div key={m.id} className="shrink-0 snap-start" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.03 }}>
-              <Link href={`/mood/${m.id}`} className="group relative block h-[108px] w-[168px] shrink-0 snap-start overflow-hidden rounded-[22px] p-4 sm:w-[200px]" style={{ background: `linear-gradient(135deg, ${m.colors[0]}, ${m.colors[1]})` }}>
-                <div className="absolute -right-6 -bottom-8 h-24 w-24 rounded-full bg-white/10 blur-xl transition group-hover:scale-125" />
-                <div className="relative font-display text-lg font-bold">{m.title}</div>
-                <div className="relative text-xs text-white/70">{m.subtitle}</div>
-              </Link>
-            </motion.div>
-          ))}
-        </Shelf>
+        <SectionHead title="Вайбы" />
+        <Shelf>{data.moods.map((m, i) => <VibeTile key={m.id} m={m} i={i} />)}</Shelf>
       </section>
 
       {!!data.catalog?.length && (

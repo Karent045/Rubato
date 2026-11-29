@@ -40,13 +40,13 @@ export function moodFromTags(tags: string[], speed?: string): string | null {
   const t = new Set(tags.map((x) => x.toLowerCase()));
   const has = (...xs: string[]) => xs.some((x) => t.has(x));
   if (has('party', 'dance', 'house', 'disco', 'edm')) return 'party';
-  if (has('workout', 'sport', 'motivational', 'powerful', 'metal', 'drumnbass')) return 'workout';
-  if (has('romantic', 'love', 'sensual')) return 'romance';
-  if (has('sad', 'melancholic', 'melancholy', 'emotional', 'dark')) return 'sad';
-  if (has('night', 'nocturnal', 'synthwave', 'darkwave', 'trip hop', 'triphop')) return 'night';
-  if (has('focus', 'study', 'concentration', 'minimal', 'piano', 'classical', 'lofi', 'lo-fi')) return 'focus';
-  if (has('calm', 'relaxing', 'peaceful', 'ambient', 'chillout', 'lounge', 'meditation', 'soft')) return 'calm';
-  if (has('energetic', 'happy', 'upbeat', 'rock', 'punk', 'uplifting') || speed === 'high' || speed === 'veryhigh') return 'energy';
+  if (has('workout', 'sport', 'motivational', 'powerful', 'metal', 'drumnbass')) return 'gym';
+  if (has('romantic', 'love', 'sensual')) return 'love';
+  if (has('sad', 'melancholic', 'melancholy', 'emotional', 'dark')) return 'depression';
+  if (has('night', 'nocturnal', 'synthwave', 'darkwave', 'trip hop', 'triphop')) return 'drift';
+  if (has('focus', 'study', 'concentration', 'minimal', 'piano', 'classical', 'lofi', 'lo-fi')) return 'study';
+  if (has('calm', 'relaxing', 'peaceful', 'ambient', 'chillout', 'lounge', 'meditation', 'soft')) return 'sleep';
+  if (has('energetic', 'happy', 'upbeat', 'rock', 'punk', 'uplifting') || speed === 'high' || speed === 'veryhigh') return 'party';
   return null;
 }
 

@@ -81,3 +81,10 @@ input[type=range].slider::-moz-range-thumb { width: 14px; height: 14px; border: 
 @keyframes lyrAmbient { 0% { transform: rotate(0deg) scale(3.6); } 100% { transform: rotate(360deg) scale(3.6); } }
 .lyr-ambient { animation: lyrAmbient 40s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .lyr-dot, .lyr-ambient { animation: none; } }
+
+/* vibes */
+@keyframes vibeBlob { 0%, 100% { transform: translate(0, 0) scale(1); } 50% { transform: translate(-26px, 22px) scale(1.25); } }
+.vibe-blob { animation: vibeBlob 7s ease-in-out infinite; }
+@keyframes vibeFloat { 0%, 100% { transform: translateY(0) rotate(-6deg); } 50% { transform: translateY(-14px) rotate(6deg); } }
+.vibe-float { animation: vibeFloat 4.5s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .vibe-blob, .vibe-float { animation: none; } }

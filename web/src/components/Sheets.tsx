@@ -184,8 +184,8 @@ export function MoodPicker({ value, onChange }: { value: string | null; onChange
   const { data } = useApi<Mood[]>('/api/moods');
   return (
     <div className="flex flex-wrap gap-2">
-      <button type="button" onClick={() => onChange(null)} className={clsx('chip', !value && 'chip-active')}>Без настроения</button>
-      {data?.map((m) => <button type="button" key={m.id} onClick={() => onChange(m.id)} className={clsx('chip', value === m.id && 'chip-active')}>{m.title}</button>)}
+      <button type="button" onClick={() => onChange(null)} className={clsx('chip', !value && 'chip-active')}>Без вайба</button>
+      {data?.map((m) => <button type="button" key={m.id} onClick={() => onChange(m.id)} className={clsx('chip', value === m.id && 'chip-active')}>{m.emoji ? `${m.emoji} ` : ''}{m.title}</button>)}
     </div>
   );
 }
@@ -227,7 +227,7 @@ function EditTrack({ track }: { track: Track }) {
         <Field label="Альбом"><input className="input" value={f.album} onChange={(e) => setF({ ...f, album: e.target.value })} /></Field>
         <Field label="Жанр"><input className="input" value={f.genre} onChange={(e) => setF({ ...f, genre: e.target.value })} /></Field>
       </div>
-      <Field label="Настроение"><MoodPicker value={f.mood} onChange={(mood) => setF({ ...f, mood })} /></Field>
+      <Field label="Вайб"><MoodPicker value={f.mood} onChange={(mood) => setF({ ...f, mood })} /></Field>
       <Field label="Доступ"><VisibilityPicker value={f.visibility} embed={track.kind === 'embed'} onChange={(visibility) => setF({ ...f, visibility })} /></Field>
       {track.kind === 'audio' && <Toggle checked={f.allow_save} onChange={(allow_save) => setF({ ...f, allow_save })} label="Разрешить добавлять в чужие библиотеки" hint="Другие смогут сохранить трек себе и добавить в плей-листы" />}
       <button disabled={busy || !f.title.trim() || !f.artist.trim()} onClick={save} className="btn-primary w-full h-12">{busy ? <Spinner className="h-5 w-5 text-white" /> : 'Сохранить'}</button>
@@ -266,7 +266,7 @@ function PlaylistForm({ playlist, kind = 'playlist', onSaved, addTracks }: { pla
           <button type="button" onClick={() => setF({ ...f, kind: 'collection' })} className={clsx('chip', f.kind === 'collection' && 'chip-active')}>Коллекция</button>
         </div>
       </Field>
-      <Field label="Настроение"><MoodPicker value={f.mood} onChange={(mood) => setF({ ...f, mood })} /></Field>
+      <Field label="Вайб"><MoodPicker value={f.mood} onChange={(mood) => setF({ ...f, mood })} /></Field>
       <Field label="Доступ"><VisibilityPicker value={f.visibility} onChange={(visibility) => setF({ ...f, visibility })} /></Field>
       <button disabled={busy || !f.title.trim()} className="btn-primary w-full h-12">{busy ? <Spinner className="h-5 w-5 text-white" /> : playlist ? 'Сохранить' : 'Создать'}</button>
     </form>

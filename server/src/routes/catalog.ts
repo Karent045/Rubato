@@ -4,7 +4,7 @@ import { q } from '../db/index.js';
 import { requireUser, uid } from '../lib/auth.js';
 import { serializeTrack, mediaUrl, coverUrl } from '../lib/serialize.js';
 import { TRACK_COLS, TRACK_FROM } from '../lib/track-query.js';
-import { MOOD_IDS } from '../lib/moods.js';
+import { MOOD_IDS, moodSql, moodInput } from '../lib/moods.js';
 import { serializeBg, saveBackground, deleteBackground } from '../lib/backgrounds.js';
 import { one } from '../db/index.js';
 import { badRequest, notFound } from '../lib/errors.js';
@@ -16,7 +16,7 @@ export default async function catalogRoutes(app: FastifyInstance) {
   // Ready-made catalog (licensed music added by the admins)
   app.get('/api/catalog', { preHandler: requireUser }, async (req) => {
     const p = z.object({
-      genre: z.string().max(40).optional(), mood: z.enum(MOOD_IDS).optional(), q: z.string().max(100).optional(),
+      genre: z.string().max(40).optional(), mood: moodInput.optional(), q: z.string().max(100).optional(),
       source: z.enum(['all', 'licensed', 'shared']).default('all'),
       sort: z.enum(['popular', 'new', 'random']).default('popular'), limit: z.coerce.number().min(1).max(200).default(60), offset: z.coerce.number().min(0).default(0),
     }).parse(req.query);
@@ -24,7 +24,7 @@ export default async function catalogRoutes(app: FastifyInstance) {
     const params: unknown[] = [me]; const src = p.source === 'licensed' ? `t.source = 'catalog'` : p.source === 'shared' ? `t.source IN ('soundcloud_embed','tiktok_embed')` : `t.source IN ('catalog','soundcloud_embed','tiktok_embed')`;
     const where = [src, `t.status = 'ready'`, `t.visibility = 'public'`, `NOT u.is_banned`];
     if (p.genre) { params.push(p.genre.toLowerCase()); where.push(`lower(t.genre) = $${params.length}`); }
-    if (p.mood) { params.push(p.mood); where.push(`t.mood = $${params.length}`); }
+    if (p.mood) { params.push(p.mood); where.push(moodSql('t', `$${params.length}`)); }
     if (p.q) { params.push(`%${p.q.toLowerCase()}%`); where.push(`(lower(t.title) LIKE $${params.length} OR lower(t.artist) LIKE $${params.length})`); }
     const order = p.sort === 'new' ? 'x.created_at DESC' : p.sort === 'random' ? 'random()' : 'x.play_count DESC, x.created_at DESC';
     params.push(p.limit, p.offset);

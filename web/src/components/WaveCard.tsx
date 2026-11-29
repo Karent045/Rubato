@@ -18,7 +18,7 @@ export function WaveCard({ moods }: { moods: Mood[] }) {
   const waveOn = ctx?.type === 'wave';
   const activeMood = waveOn ? ctx?.id ?? null : undefined;
   const live = waveOn && playing;
-  const press = (mood?: string | null) => { if (waveOn && (activeMood ?? null) === (mood ?? null)) toggle(); else startWave(mood); };
+  const press = (mood?: string | null) => { if (waveOn && (activeMood ?? null) === (mood ?? null)) toggle(); else { const m = moods.find((x) => x.id === mood); startWave(mood, m ? `${m.emoji ?? ''} ${m.title}`.trim() : undefined); } };
 
   return (
     <section>
@@ -53,7 +53,7 @@ export function WaveCard({ moods }: { moods: Mood[] }) {
 
         <div className="relative mt-7 flex gap-2 overflow-x-auto no-scrollbar">
           <button onClick={() => press(null)} className={clsx('chip shrink-0', activeMood === null && 'chip-active')}>Любое настроение</button>
-          {moods.map((m) => <button key={m.id} onClick={() => press(m.id)} className={clsx('chip shrink-0', activeMood === m.id && 'chip-active')}>{m.title}</button>)}
+          {moods.map((m) => <button key={m.id} onClick={() => press(m.id)} className={clsx('chip shrink-0', activeMood === m.id && 'chip-active')}>{m.emoji ? `${m.emoji} ` : ''}{m.title}</button>)}
         </div>
       </div>
     </section>

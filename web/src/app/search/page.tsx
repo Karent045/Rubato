@@ -7,6 +7,7 @@ import { Cover, Empty, RowsSkeleton, SectionHead, Shelf } from '@/components/ui'
 import { PlaylistCard } from '@/components/Cards';
 import { TrackPanel } from '@/components/Collection';
 import { SoundCloudResults } from '@/components/SoundCloudResults';
+import { VibeTile } from '@/components/VibeTile';
 import type { Mood, Playlist, Track } from '@/lib/types';
 
 interface Result { tracks: Track[]; artists: { name: string; tracks: number; cover_url: string | null }[]; playlists: Playlist[]; users: { id: number; name: string; username: string | null; avatar_url: string | null }[] }
@@ -51,13 +52,9 @@ export default function SearchPage() {
             </section>
           )}
           <section>
-            <SectionHead title="Подборки по настроению" />
+            <SectionHead title="Вайбы" />
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-              {moods?.map((m) => (
-                <Link key={m.id} href={`/mood/${m.id}`} className="relative h-24 overflow-hidden rounded-[22px] p-4 transition hover:scale-[1.02]" style={{ background: `linear-gradient(135deg, ${m.colors[0]}, ${m.colors[1]})` }}>
-                  <div className="font-display font-bold">{m.title}</div><div className="text-xs text-white/70">{m.subtitle}</div>
-                </Link>
-              ))}
+              {moods?.map((m, i) => <VibeTile key={m.id} m={m} i={i} wide />)}
             </div>
           </section>
           {!!fresh?.items.length && <section><SectionHead title="Недавно добавленная музыка" href="/recent" /><TrackPanel tracks={fresh.items} ctx={{ type: 'library', title: 'Недавно добавленные' }} /></section>}
