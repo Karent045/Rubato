@@ -1,6 +1,6 @@
 'use client';
 import { use, useEffect } from 'react';
-import Link from 'next/link';
+import Link from '@/components/VLink';
 import { motion } from 'framer-motion';
 import { AlertTriangle, Bookmark, Heart, Library, Loader2, MoreHorizontal, Pause, Play, Quote, Share2 } from 'lucide-react';
 import { clsx } from 'clsx';
@@ -36,7 +36,7 @@ export default function TrackPage({ params }: { params: Promise<{ id: string }> 
         <div className="relative flex flex-col items-center gap-8 text-center sm:flex-row sm:text-left">
           <div className="relative w-[70%] max-w-[300px] shrink-0 sm:w-[260px]">
             <div className={clsx('absolute -inset-5 rounded-[40px] bg-ember/30 blur-3xl transition-opacity', isCurrent && playing ? 'opacity-100' : 'opacity-50')} />
-            <Cover src={t.cover_url} seed={t.id} className="relative aspect-square w-full shadow-glow-lg" rounded="rounded-[30px]" />
+            <Cover src={t.cover_url} seed={t.id} className="relative aspect-square w-full shadow-glow-lg" rounded="rounded-[30px]" hero />
           </div>
           <div className="min-w-0 flex-1">
             <div className="label">{t.kind === 'embed' && t.embed?.provider !== 'soundcloud' ? 'Ссылка TikTok' : 'Композиция'} · {VIS_LABEL[t.visibility]}</div>

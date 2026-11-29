@@ -1,5 +1,5 @@
 'use client';
-import Link from 'next/link';
+import Link from '@/components/VLink';
 import { motion } from 'framer-motion';
 import { Play, Pause, Upload, Disc3, Radio, Sparkles } from 'lucide-react';
 import { useApi } from '@/lib/api';

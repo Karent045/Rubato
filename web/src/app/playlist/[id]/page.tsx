@@ -1,7 +1,7 @@
 'use client';
 import { use, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import Link from 'next/link';
+import Link from '@/components/VLink';
 import { Reorder, useDragControls } from 'framer-motion';
 import { ArrowUpDown, Check, Copy, Globe, GripVertical, Image as ImageIcon, Lock, EyeOff, MoreHorizontal, Pencil, Share2, Trash2, Wand2, Disc3 } from 'lucide-react';
 import { api, invalidate, useApi } from '@/lib/api';
@@ -42,7 +42,7 @@ export default function PlaylistPage({ params }: { params: Promise<{ id: string 
         <div className="relative flex flex-col items-center gap-6 sm:flex-row sm:items-end">
           <button disabled={!p.is_owner} onClick={() => file.current?.click()} className="group relative w-[58%] max-w-[240px] shrink-0 sm:w-[220px]" aria-label="Сменить обложку">
             <div className="absolute -inset-3 rounded-[30px] bg-ember/20 blur-2xl" />
-            <PlaylistCover p={p} className="relative aspect-square w-full shadow-glow-lg" />
+            <PlaylistCover p={p} className="relative aspect-square w-full shadow-glow-lg" hero />
             {p.is_owner && <span className="absolute inset-0 grid place-items-center rounded-[22px] bg-black/50 opacity-0 transition group-hover:opacity-100"><ImageIcon className="h-8 w-8" /></span>}
           </button>
           <input ref={file} type="file" accept="image/*" hidden onChange={(e) => e.target.files?.[0] && uploadCover(e.target.files[0])} />

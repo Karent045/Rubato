@@ -1,6 +1,6 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import Link from 'next/link';
+import Link from '@/components/VLink';
 import { AnimatePresence, motion } from 'framer-motion';
 import { clsx } from 'clsx';
 import { ArrowRight, Crown, Heart, Play, RotateCcw, Swords, Trophy, Volume2, X, Zap } from 'lucide-react';

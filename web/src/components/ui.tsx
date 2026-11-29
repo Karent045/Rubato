@@ -2,14 +2,14 @@
 import { clsx } from 'clsx';
 import { motion } from 'framer-motion';
 import { Loader2, Music2 } from 'lucide-react';
-import Link from 'next/link';
+import Link from '@/components/VLink';
 import { hashHue } from '@/lib/format';
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 
-export function Cover({ src, seed, className, rounded = 'rounded-2xl', glow, alt = '' }: { src?: string | null; seed: string; className?: string; rounded?: string; glow?: boolean; alt?: string }) {
+export function Cover({ src, seed, className, rounded = 'rounded-2xl', glow, alt = '', hero }: { src?: string | null; seed: string; className?: string; rounded?: string; glow?: boolean; alt?: string; hero?: boolean }) {
   const h = hashHue(seed) % 40;
   return (
-    <div className={clsx('relative overflow-hidden bg-ink-600 shrink-0', rounded, glow && 'shadow-glow', className)}>
+    <div data-cover="" data-vt-hero={hero ? '' : undefined} className={clsx('relative overflow-hidden bg-ink-600 shrink-0', rounded, glow && 'shadow-glow', className)}>
       {src ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img src={src} alt={alt} loading="lazy" decoding="async" className="absolute inset-0 h-full w-full object-cover" />
@@ -76,7 +76,7 @@ export function SectionHead({ title, href, action }: { title: ReactNode; href?: 
 }
 
 export function Shelf({ children }: { children: ReactNode }) {
-  return <div className="-mx-4 flex gap-3 overflow-x-auto px-4 pb-2 no-scrollbar snap-x scroll-px-4 sm:-mx-6 sm:px-6 sm:gap-4 lg:-mx-10 lg:px-10 lg:scroll-px-10">{children}</div>;
+  return <div className="reveal-row -mx-4 flex gap-3 overflow-x-auto px-4 pb-2 no-scrollbar snap-x scroll-px-4 sm:-mx-6 sm:px-6 sm:gap-4 lg:-mx-10 lg:px-10 lg:scroll-px-10">{children}</div>;
 }
 
 export function PageTitle({ title, subtitle, right }: { title: string; subtitle?: ReactNode; right?: ReactNode }) {
@@ -95,17 +95,24 @@ export function Toggle({ checked, onChange, label, hint }: { checked: boolean; o
   return (
     <button type="button" onClick={() => onChange(!checked)} className="flex w-full items-center justify-between gap-4 py-3 text-left">
       <span className="min-w-0"><span className="block font-semibold">{label}</span>{hint && <span className="block text-xs text-fog mt-0.5">{hint}</span>}</span>
-      <span className={clsx('relative h-7 w-12 shrink-0 rounded-full transition', checked ? 'bg-ember shadow-glow' : 'bg-white/10')}>
-        <span className={clsx('absolute top-1 h-5 w-5 rounded-full bg-white transition-all', checked ? 'left-6' : 'left-1')} />
+      <span className={clsx('relative flex h-7 w-12 shrink-0 items-center rounded-full p-1 transition-colors duration-300', checked ? 'justify-end bg-ember shadow-glow' : 'justify-start bg-white/10')}>
+        <motion.span layout transition={{ type: 'spring', stiffness: 700, damping: 30 }} whileTap={{ width: 26 }} className="h-5 w-5 rounded-full bg-white shadow-[0_2px_8px_rgba(0,0,0,.35)]" />
       </span>
     </button>
   );
 }
 
+/** In-page tabs: the active pill slides from one option to the next. */
 export function Segmented<T extends string>({ value, options, onChange }: { value: T; options: { value: T; label: string }[]; onChange: (v: T) => void }) {
+  const id = useId();
   return (
-    <div className="flex gap-2 overflow-x-auto no-scrollbar -mx-1 px-1">
-      {options.map((o) => <button key={o.value} onClick={() => onChange(o.value)} className={clsx('chip', value === o.value && 'chip-active')}>{o.label}</button>)}
+    <div className="flex gap-2 overflow-x-auto no-scrollbar -mx-1 px-1 py-0.5">
+      {options.map((o) => (
+        <button key={o.value} onClick={() => onChange(o.value)} className={clsx('chip relative isolate', value === o.value && 'border-transparent text-snow')}>
+          {value === o.value && <motion.span layoutId={`seg-${id}`} className="absolute inset-0 -z-10 rounded-full border border-ember/40 bg-ember/15 shadow-[0_0_24px_-6px_rgba(255,77,109,.6)]" transition={{ type: 'spring', stiffness: 480, damping: 34 }} />}
+          {o.label}
+        </button>
+      ))}
     </div>
   );
 }

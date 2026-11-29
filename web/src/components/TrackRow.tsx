@@ -69,7 +69,7 @@ export function TrackList({ tracks, ctx, playlistId, onRemoved, showIndex, metaF
 }) {
   const playTracks = usePlayer((s) => s.playTracks);
   return (
-    <div className="space-y-0.5">
+    <div className="reveal-list space-y-0.5">
       {tracks.map((t, i) => (
         <TrackRow key={(t.entry_id ?? t.id) + ':' + i} track={t} index={i} showIndex={showIndex} playlistId={playlistId} onRemoved={onRemoved}
           meta={metaFor?.(t)} onPlay={() => playTracks(tracks, i, ctx)} />

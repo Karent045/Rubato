@@ -1,6 +1,6 @@
 'use client';
 import { useState } from 'react';
-import Link from 'next/link';
+import Link from '@/components/VLink';
 import { motion } from 'framer-motion';
 import { Clock, Headphones, Music2, TrendingUp } from 'lucide-react';
 import { useApi } from '@/lib/api';

@@ -1,5 +1,5 @@
 'use client';
-import Link from 'next/link';
+import Link from '@/components/VLink';
 import { motion } from 'framer-motion';
 import { Disc3, Heart, Library, Settings, Share2, BarChart3, Palette } from 'lucide-react';
 import { Cover, EqBars, SectionHead, Shelf } from './ui';

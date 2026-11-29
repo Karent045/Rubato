@@ -3,7 +3,7 @@ import { useEffect } from 'react';
 import { usePathname } from 'next/navigation';
 import { AnimatePresence, motion } from 'framer-motion';
 import { create } from 'zustand';
-import Link from 'next/link';
+import Link from '@/components/VLink';
 import type { Track } from '@/lib/types';
 import { useRoom } from './RoomSync';
 

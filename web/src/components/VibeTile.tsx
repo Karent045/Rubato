@@ -1,5 +1,5 @@
 'use client';
-import Link from 'next/link';
+import Link from '@/components/VLink';
 import { motion } from 'framer-motion';
 import { clsx } from 'clsx';
 import { Pause, Play } from 'lucide-react';
@@ -21,7 +21,7 @@ export function VibeTile({ m, i = 0, wide }: { m: Mood; i?: number; wide?: boole
   };
   return (
     <motion.div className={clsx('shrink-0 snap-start', wide && 'w-full')} initial={{ opacity: 0, y: 14, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={{ delay: Math.min(i, 10) * 0.035, type: 'spring', stiffness: 260, damping: 22 }}>
-      <Link href={`/mood/${m.id}`} className={clsx('vibe-tile group relative block overflow-hidden rounded-[26px] p-4 ring-1 ring-white/10 transition-transform duration-300 hover:-translate-y-1 active:scale-[.97]', wide ? 'h-[176px] w-full' : 'h-[212px] w-[164px] sm:w-[190px]')}
+      <Link href={`/mood/${m.id}`} data-cover="" className={clsx('vibe-tile group relative block overflow-hidden rounded-[26px] p-4 ring-1 ring-white/10 transition-transform duration-300 hover:-translate-y-1 active:scale-[.97]', wide ? 'h-[176px] w-full' : 'h-[212px] w-[164px] sm:w-[190px]')}
         style={{ background: `radial-gradient(120% 90% at 0% 0%, ${a} 0%, ${a}00 55%), radial-gradient(120% 120% at 100% 100%, ${a}aa 0%, ${b} 60%), ${b}` }}>
         {/* drifting light */}
         <div className="vibe-blob pointer-events-none absolute -right-10 -top-10 h-36 w-36 rounded-full blur-2xl" style={{ background: `${a}88`, animationDelay: `${-i * 1.3}s` }} />

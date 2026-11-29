@@ -18,7 +18,7 @@ export default function ArtistPage({ params }: { params: Promise<{ name: string 
         {cover && <img src={cover} alt="" className="absolute inset-0 h-full w-full scale-125 object-cover opacity-30 blur-3xl" />}
         <div className="absolute inset-0 bg-gradient-to-b from-wine-700/50 to-ink" />
         <div className="relative flex flex-col items-center gap-5 text-center sm:flex-row sm:text-left">
-          <Cover src={cover} seed={data.name} className="h-36 w-36 shadow-glow-lg sm:h-44 sm:w-44" rounded="rounded-full" />
+          <Cover src={cover} seed={data.name} className="h-36 w-36 shadow-glow-lg sm:h-44 sm:w-44" rounded="rounded-full" hero />
           <div><div className="label">Исполнитель</div><h1 className="mt-2 font-display text-4xl font-bold sm:text-6xl">{data.name}</h1><p className="mt-2 text-fog">{data.tracks.length} доступных треков</p></div>
         </div>
       </header>

@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import Link from 'next/link';
+import Link from '@/components/VLink';
 import { AnimatePresence, motion } from 'framer-motion';
 import { AlertTriangle, Bookmark, Check, CloudUpload, Film, Image as ImageIcon, Info, Link as LinkIcon, Loader2, Music2, Play, Send, X } from 'lucide-react';
 import { clsx } from 'clsx';

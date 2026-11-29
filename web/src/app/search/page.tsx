@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
-import Link from 'next/link';
+import Link from '@/components/VLink';
 import { Clock, Search as SearchIcon, X } from 'lucide-react';
 import { api, useApi } from '@/lib/api';
 import { Cover, Empty, RowsSkeleton, SectionHead, Shelf } from '@/components/ui';
@@ -32,7 +32,7 @@ export default function SearchPage() {
         <div className="relative">
           <SearchIcon className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-fog-500" />
           <input autoFocus className="input h-14 pl-12 pr-12 text-base" placeholder="Треки, исполнители, плей-листы, люди" value={q} onChange={(e) => setQ(e.target.value)} enterKeyHint="search" />
-          {q && <button onClick={() => setQ('')} className="btn-icon absolute right-1.5 top-1/2 h-10 w-10 -translate-y-1/2" aria-label="Очистить"><X className="h-5 w-5" /></button>}
+          {q && <button onClick={() => setQ('')} className="btn-icon absolute right-1.5 top-2 h-10 w-10" aria-label="Очистить"><X className="h-5 w-5" /></button>}
         </div>
       </div>
 

@@ -1,6 +1,6 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
-import Link from 'next/link';
+import Link from '@/components/VLink';
 import { clsx } from 'clsx';
 import { Ban, BarChart3, Check, FileWarning, Flag, HardDrive, LogOut, Music2, RefreshCw, Server, Settings, Shield, Trash2, Users, X, ScrollText, Radio, Image as ImageIcon, Upload, Search, Eye, EyeOff } from 'lucide-react';
 import { api, ApiError } from '@/lib/api';

@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import Link from 'next/link';
+import Link from '@/components/VLink';
 import { AnimatePresence, motion } from 'framer-motion';
 import { clsx } from 'clsx';
 import { Check, ChevronRight, FileUp, Library, Link as LinkIcon, ListMusic, Play, RefreshCw, Search, X } from 'lucide-react';

@@ -2,7 +2,7 @@
 import { motion } from 'framer-motion';
 import { ListPlus, Lock, Pause, Play } from 'lucide-react';
 import { addToPlaylistQuick } from '@/lib/actions';
-import Link from 'next/link';
+import Link from '@/components/VLink';
 import { Cover, EqBars } from './ui';
 import { usePlayer, type PlayContext } from '@/store/player';
 import { tracksWord } from '@/lib/format';
@@ -18,7 +18,7 @@ export function TrackCard({ track, list, index, ctx, size = 'md' }: { track: Tra
   const toggle = usePlayer((s) => s.toggle);
   const w = size === 'lg' ? 'w-[150px] sm:w-[190px]' : 'w-[132px] sm:w-[164px]';
   return (
-    <motion.div whileHover={{ y: -4 }} transition={{ type: 'spring', stiffness: 300, damping: 22 }} className={clsx('group relative shrink-0 snap-start', w)}>
+    <motion.div whileHover={{ y: -4 }} transition={{ type: 'spring', stiffness: 300, damping: 22 }} data-vt-card="" className={clsx('group relative shrink-0 snap-start press-card', w)}>
       <button className="relative block w-full text-left" onClick={() => (isCurrent ? toggle() : playTracks(list, index, ctx))} aria-label={`Воспроизвести ${track.title}`}>
         <Cover src={track.cover_url} seed={track.id} className="aspect-square w-full transition duration-300 group-hover:shadow-glow" rounded="rounded-[22px]" />
         <span className={clsx('absolute bottom-2.5 right-2.5 grid h-11 w-11 place-items-center rounded-full bg-ember text-white shadow-glow transition-all',
@@ -39,17 +39,17 @@ export function TrackCard({ track, list, index, ctx, size = 'md' }: { track: Tra
   );
 }
 
-export function PlaylistCover({ p, className }: { p: Pick<Playlist, 'id' | 'cover_url' | 'mini_covers'>; className?: string }) {
-  if (p.cover_url) return <Cover src={p.cover_url} seed={p.id} className={className} rounded="rounded-[22px]" />;
+export function PlaylistCover({ p, className, hero }: { p: Pick<Playlist, 'id' | 'cover_url' | 'mini_covers'>; className?: string; hero?: boolean }) {
+  if (p.cover_url) return <Cover src={p.cover_url} seed={p.id} className={className} rounded="rounded-[22px]" hero={hero} />;
   const c = p.mini_covers.filter(Boolean);
   if (c.length >= 2) {
     return (
-      <div className={clsx('grid grid-cols-2 grid-rows-2 overflow-hidden rounded-[22px] bg-ink-600', className)}>
+      <div data-cover="" data-vt-hero={hero ? '' : undefined} className={clsx('grid grid-cols-2 grid-rows-2 overflow-hidden rounded-[22px] bg-ink-600', className)}>
         {[0, 1, 2, 3].map((i) => <Cover key={i} src={c[i % c.length]} seed={p.id + i} rounded="rounded-none" className="h-full w-full" />)}
       </div>
     );
   }
-  return <Cover src={c[0] ?? null} seed={p.id} className={className} rounded="rounded-[22px]" />;
+  return <Cover src={c[0] ?? null} seed={p.id} className={className} rounded="rounded-[22px]" hero={hero} />;
 }
 
 export function PlaylistCard({ p }: { p: Playlist }) {
@@ -59,7 +59,7 @@ export function PlaylistCard({ p }: { p: Playlist }) {
     try { const full = await api<Playlist>(`/api/playlists/${p.id}`); playTracks(full.tracks ?? [], 0, { type: 'playlist', id: p.id, title: p.title }); } catch (err) { toastError(err); }
   };
   return (
-    <motion.div whileHover={{ y: -4 }} className="group w-[132px] shrink-0 snap-start sm:w-[164px]">
+    <motion.div whileHover={{ y: -4 }} data-vt-card="" className="group w-[132px] shrink-0 snap-start sm:w-[164px] press-card">
       <Link href={`/playlist/${p.id}`} className="relative block">
         <PlaylistCover p={p} className="aspect-square w-full transition group-hover:shadow-glow" />
         {p.track_count > 0 && (

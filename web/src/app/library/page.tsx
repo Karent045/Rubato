@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
-import Link from 'next/link';
+import Link from '@/components/VLink';
 import { Library, Search, Upload } from 'lucide-react';
 import { useApi } from '@/lib/api';
 import { Empty, ErrorBox, PageTitle, RowsSkeleton, Segmented } from '@/components/ui';

@@ -103,3 +103,97 @@ input[type=range].slider::-moz-range-thumb { width: 14px; height: 14px; border: 
 /* a key word of the line (дождь, деньги, сердце…) fills with its own colour */
 .lyr-w.lyr-key { background-image: linear-gradient(90deg, var(--kc) calc(var(--p) * 100% - 12%), rgba(255,255,255,.38) calc(var(--p) * 100% + 12%)); filter: drop-shadow(0 0 14px var(--kc)); }
 @media (prefers-reduced-motion: reduce) { .wd-rain, .fx-rain, .wd-snow, .fx-snow { animation: none; display: none; } }
+
+/* ───────────── motion layer: page transitions, taps, reveal ───────────── */
+
+/* View Transitions: the screen picture slides/zooms; fixed chrome keeps its own name and stays put */
+@view-transition { navigation: none; }
+/* only the content column moves; the background and chrome (vt-main) stay still */
+::view-transition-old(root) { display: none; }
+::view-transition-new(root) { animation: none; }
+.vt-main { view-transition-name: vt-main; }
+::view-transition-group(vt-main) { animation: none; }
+/* old picture is the whole (tall) page: shift it so the part that was on screen stays in place */
+::view-transition-old(vt-main) { translate: 0 var(--vt-sy, 0px); }
+::view-transition-old(vt-main), ::view-transition-new(vt-main) { animation-duration: .46s; animation-timing-function: cubic-bezier(.22,1,.36,1); mix-blend-mode: normal; }
+html[data-vt="tab-r"]::view-transition-old(vt-main) { animation-name: vtOutL; }
+html[data-vt="tab-r"]::view-transition-new(vt-main) { animation-name: vtInR; }
+html[data-vt="tab-l"]::view-transition-old(vt-main) { animation-name: vtOutR; }
+html[data-vt="tab-l"]::view-transition-new(vt-main) { animation-name: vtInL; }
+html[data-vt="fwd"]::view-transition-old(vt-main) { animation-name: vtSink; animation-duration: .5s; }
+html[data-vt="fwd"]::view-transition-new(vt-main) { animation-name: vtRise; animation-duration: .5s; }
+html[data-vt="back"]::view-transition-old(vt-main) { animation-name: vtDrop; }
+html[data-vt="back"]::view-transition-new(vt-main) { animation-name: vtSurface; }
+html[data-vt="fade"]::view-transition-old(vt-main) { animation-name: vtFadeOut; animation-duration: .25s; }
+html[data-vt="fade"]::view-transition-new(vt-main) { animation-name: vtFadeIn; animation-duration: .35s; }
+@keyframes vtOutL { to { opacity: 0; transform: translate3d(-9%, 0, 0) scale(.97); filter: brightness(.6); } }
+@keyframes vtOutR { to { opacity: 0; transform: translate3d(9%, 0, 0) scale(.97); filter: brightness(.6); } }
+@keyframes vtInR { from { opacity: 0; transform: translate3d(14%, 0, 0) scale(1.01); } }
+@keyframes vtInL { from { opacity: 0; transform: translate3d(-14%, 0, 0) scale(1.01); } }
+@keyframes vtSink { to { opacity: 0; transform: scale(.92); filter: brightness(.45) blur(3px); } }
+@keyframes vtRise { from { opacity: 0; transform: translate3d(0, 6%, 0) scale(1.04); } }
+@keyframes vtDrop { to { opacity: 0; transform: translate3d(0, 5%, 0) scale(1.05); } }
+@keyframes vtSurface { from { opacity: 0; transform: scale(.93); filter: brightness(.5); } }
+@keyframes vtFadeOut { to { opacity: 0; } }
+@keyframes vtFadeIn { from { opacity: 0; } }
+/* the tapped cover flies into the next page's header */
+html[data-vt-fly] [data-vt-hero] { view-transition-name: hero; }
+::view-transition-group(hero) { animation-duration: .62s; animation-timing-function: cubic-bezier(.5,.02,.12,1.06); z-index: 5; }
+::view-transition-old(hero), ::view-transition-new(hero) { animation-duration: .62s; height: 100%; width: 100%; object-fit: cover; }
+/* chrome that must not move */
+.vt-nav { view-transition-name: vt-nav; } .vt-side { view-transition-name: vt-side; } .vt-mini { view-transition-name: vt-mini; }
+.vt-bar { view-transition-name: vt-bar; }
+::view-transition-group(vt-nav), ::view-transition-group(vt-side), ::view-transition-group(vt-mini), ::view-transition-group(vt-bar) { animation: none; }
+::view-transition-old(vt-nav), ::view-transition-old(vt-side), ::view-transition-old(vt-mini), ::view-transition-old(vt-bar) { display: none; }
+::view-transition-new(vt-nav), ::view-transition-new(vt-side), ::view-transition-new(vt-mini), ::view-transition-new(vt-bar) { animation: none; }
+::view-transition-group(vt-nav), ::view-transition-group(vt-side), ::view-transition-group(vt-mini), ::view-transition-group(vt-bar) { z-index: 10; }
+
+/* Taps: ripple from the touch point */
+.rpl-host { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; pointer-events: none; z-index: 0; contain: strict; }
+.rpl { position: absolute; border-radius: 50%; background: currentColor; opacity: .2; transform: scale(0); animation: rplIn .5s cubic-bezier(.2,.8,.3,1) forwards; }
+.rpl-out { opacity: 0; transition: opacity .45s ease-out; }
+@keyframes rplIn { to { transform: scale(1); } }
+.btn-primary .rpl, .vibe-tile .rpl { background: #fff; opacity: .28; }
+
+/* Springy press: quick squeeze down, bouncy release */
+.btn, .chip, .press, .press-card > button, .vibe-tile {
+  transition: transform .55s cubic-bezier(.25,1.9,.45,1), background-color .2s, color .2s, border-color .2s, box-shadow .3s, opacity .2s !important;
+}
+.btn:active, .chip:active, .press:active, .press-card > button:active, .vibe-tile:active {
+  transform: scale(.93) !important; transition: transform .08s ease-out, background-color .2s, color .2s, box-shadow .2s !important;
+}
+.btn-primary:active { box-shadow: 0 0 60px -6px rgba(255,77,109,.9); }
+.btn-primary { background-image: linear-gradient(100deg, transparent 20%, rgba(255,255,255,.22) 45%, transparent 60%); background-size: 250% 100%; background-position: 130% 0; }
+.btn-primary:hover { background-position: -40% 0; transition: background-position .9s ease, transform .55s cubic-bezier(.25,1.9,.45,1), box-shadow .3s !important; }
+
+/* Cursor light on glass (desktop) */
+@media (hover: hover) and (pointer: fine) {
+  .glass, .spot { background-image: radial-gradient(420px circle at var(--mx, -999px) var(--my, -999px), rgba(255,140,165,.075), transparent 45%); }
+}
+
+/* Reveal: sections rise, shelves and lists cascade */
+[data-rv="0"] { opacity: 0; transform: translate3d(0, 24px, 0) scale(.985); }
+.reveal-row > [data-rv="0"] { transform: translate3d(34px, 0, 0) scale(.92); }
+.reveal-list > [data-rv="0"] { transform: translate3d(0, 14px, 0); }
+[data-rv="1"] { opacity: 1; transform: none; transition: opacity .55s ease, transform .75s cubic-bezier(.18,1.15,.3,1); }
+
+/* Tab bar: the active icon pops, the label glows */
+@keyframes tabPop { 0% { transform: scale(1); } 35% { transform: scale(.78) rotate(-8deg); } 70% { transform: scale(1.28) rotate(6deg); } 100% { transform: scale(1.1); } }
+.tab-pop { animation: tabPop .55s cubic-bezier(.3,1.4,.5,1) both; }
+
+/* Splash: the logo wave draws itself */
+@keyframes splashDraw { from { stroke-dashoffset: 60; } to { stroke-dashoffset: 0; } }
+@keyframes splashPulse { 0%, 100% { transform: scale(1); box-shadow: 0 0 40px -8px rgba(255,77,109,.55); } 50% { transform: scale(1.08); box-shadow: 0 0 80px -4px rgba(255,77,109,.9); } }
+@keyframes splashRing { 0% { transform: scale(.6); opacity: .7; } 100% { transform: scale(2.4); opacity: 0; } }
+.splash-wave { stroke-dasharray: 60; animation: splashDraw 1.1s cubic-bezier(.6,0,.2,1) infinite alternate; }
+.splash-logo { animation: splashPulse 1.8s ease-in-out infinite; }
+.splash-ring { animation: splashRing 1.8s cubic-bezier(.2,.6,.3,1) infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .rpl, .tab-pop, .splash-wave, .splash-logo, .splash-ring { animation: none !important; }
+  [data-rv] { opacity: 1 !important; transform: none !important; }
+}
+/* in-page chips: the chosen one pops */
+@keyframes chipPop { 0% { transform: scale(.9); } 60% { transform: scale(1.07); } 100% { transform: scale(1); } }
+.chip-active { animation: chipPop .42s cubic-bezier(.3,1.6,.5,1); }
+@media (prefers-reduced-motion: reduce) { .chip-active { animation: none; } }

@@ -1,6 +1,6 @@
 'use client';
 import { useRef, useState } from 'react';
-import Link from 'next/link';
+import Link from '@/components/VLink';
 import { Camera, LogOut, Trash2 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useAuth } from '@/store/auth';

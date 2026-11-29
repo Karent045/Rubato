@@ -73,6 +73,20 @@ export function mutate(key: string | ((k: string) => boolean), data?: any) {
 }
 export const invalidate = (prefix: string) => mutate((k) => k.startsWith(prefix));
 
+/** Warm the cache for a page about to open (the flying cover needs the header rendered right away). */
+const warming = new Set<string>();
+export function prefetchApi(path: string) {
+  if (cache.has(path) || warming.has(path)) return;
+  warming.add(path);
+  api(path).then((d) => { if (!cache.has(path)) mutate(path, d); }).catch(() => {}).finally(() => warming.delete(path));
+}
+/** Detail route → the API call its page makes first. */
+export function apiForRoute(pathname: string): string | null {
+  const m = pathname.match(/^\/(mood|playlist|track|artist)\/([^/]+)$/);
+  if (!m) return null;
+  return `/api/${({ mood: 'moods', playlist: 'playlists', track: 'tracks', artist: 'artists' } as const)[m[1] as 'mood']}/${m[2]}`;
+}
+
 export function useApi<T = any>(path: string | null, opts: { refreshMs?: number } = {}) {
   const [, force] = useState(0);
   const [error, setError] = useState<ApiError | null>(null);

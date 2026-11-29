@@ -1,6 +1,6 @@
 'use client';
 import { useEffect } from 'react';
-import Link from 'next/link';
+import Link from '@/components/VLink';
 import { AnimatePresence, motion } from 'framer-motion';
 import { create } from 'zustand';
 import { api } from '@/lib/api';

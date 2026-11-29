@@ -1,6 +1,6 @@
 'use client';
 import { use, useEffect, useRef } from 'react';
-import Link from 'next/link';
+import Link from '@/components/VLink';
 import { motion } from 'framer-motion';
 import { Pause, Play, Shuffle, Sparkles } from 'lucide-react';
 import { useApi } from '@/lib/api';
@@ -30,7 +30,7 @@ export default function MoodPage({ params }: { params: Promise<{ id: string }> }
   const shuffle = () => { const list = [...data.tracks].sort(() => Math.random() - 0.5); usePlayer.getState().playTracks(list, 0, ctx); haptic('light'); };
   return (
     <div>
-      <header className="relative mb-6 overflow-hidden rounded-[34px] p-6 pb-7 ring-1 ring-white/10 sm:p-10"
+      <header data-vt-hero="" className="relative mb-6 overflow-hidden rounded-[34px] p-6 pb-7 ring-1 ring-white/10 sm:p-10"
         style={{ background: `radial-gradient(110% 90% at 0% 0%, ${a} 0%, ${a}00 60%), radial-gradient(120% 120% at 100% 100%, ${a}99 0%, ${b} 62%), ${b}` }}>
         <div className="vibe-blob pointer-events-none absolute -right-16 -top-20 h-72 w-72 rounded-full blur-3xl" style={{ background: `${a}77` }} />
         <div className="vibe-blob pointer-events-none absolute -bottom-24 left-10 h-60 w-60 rounded-full blur-3xl" style={{ background: `${a}44`, animationDelay: '-3s' }} />

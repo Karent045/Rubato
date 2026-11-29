@@ -1,35 +1,47 @@
 'use client';
-import { useRef, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { usePathname } from 'next/navigation';
 import { motion, useReducedMotion } from 'framer-motion';
-
-// Order of the main tabs: moving right slides content in from the right, moving left — from the left.
-const TABS = ['/', '/search', '/catalog', '/upload', '/library', '/playlists', '/profile'];
-const tabIndex = (p: string) => TABS.findIndex((t) => (t === '/' ? p === '/' : p === t));
+import { kindFor, routeRendered, vtRunning } from '@/lib/nav';
+import { useReveal } from '@/lib/reveal';
 
 /**
- * Smooth enter animation on every route change. Only transform + opacity are animated
- * (GPU-composited, no layout or blur), so it stays fluid on phones inside Telegram.
+ * Route change animation.
+ * - With the View Transitions API (Chrome/Android Telegram, iOS 18+): lib/nav animates the pictures, here we only
+ *   tell it the new page is on screen.
+ * - Without it: framer-motion enter (sideways between tabs, rise for inner pages).
+ * Then sections of the page cascade in as they scroll into view (lib/reveal).
  */
 export function PageTransition({ children }: { children: ReactNode }) {
   const path = usePathname();
   const reduce = useReducedMotion();
   const prev = useRef(path);
-  const dir = useRef(0);
+  const kind = useRef<ReturnType<typeof kindFor>>('fade');
+  const animatedByVT = useRef(false);
   if (prev.current !== path) {
-    const a = tabIndex(prev.current), b = tabIndex(path);
-    // tab ↔ tab: horizontal; going deeper (tab → inner page): rise up; anything else: soft fade
-    dir.current = a >= 0 && b >= 0 ? (b > a ? 1 : -1) : 0;
+    kind.current = kindFor(prev.current, path);
+    animatedByVT.current = vtRunning;
     prev.current = path;
   }
-  const d = dir.current;
-  const initial = reduce ? { opacity: 0 } : d ? { opacity: 0, x: d * 28 } : { opacity: 0, y: 14, scale: 0.985 };
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { routeRendered(); }, [path]);
+  useReveal(box, path);
+  useEffect(() => { document.documentElement.dataset.route = path.split('/')[1] || 'home'; }, [path]);
+
+  const k = kind.current;
+  const d = k === 'tab-r' ? 1 : k === 'tab-l' ? -1 : 0;
+  const initial = animatedByVT.current ? false
+    : reduce ? { opacity: 0 }
+    : d ? { opacity: 0, x: d * 36, scale: 0.99 }
+    : k === 'back' ? { opacity: 0, scale: 1.03 }
+    : { opacity: 0, y: 18, scale: 0.975 };
   return (
     <motion.div
+      ref={box}
       key={path}
       initial={initial}
       animate={{ opacity: 1, x: 0, y: 0, scale: 1 }}
-      transition={{ duration: reduce ? 0.15 : 0.38, ease: [0.22, 1, 0.36, 1], opacity: { duration: 0.28 } }}
+      transition={{ duration: reduce ? 0.15 : 0.42, ease: [0.22, 1, 0.36, 1], opacity: { duration: 0.3 } }}
     >
       {children}
     </motion.div>

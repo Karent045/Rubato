@@ -2,7 +2,7 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import { clsx } from 'clsx';
 import { Heart, ListMusic, Maximize2, Pause, Play, SkipForward } from 'lucide-react';
-import Link from 'next/link';
+import Link from '@/components/VLink';
 import { usePlayer } from '@/store/player';
 import { Cover } from '../ui';
 import { ThinProgress, SeekSlider } from './Waveform';
@@ -26,7 +26,7 @@ export function MiniPlayer() {
         <>
           {/* phone */}
           <motion.div key="mini" initial={{ y: 90, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 90, opacity: 0 }}
-            className="fixed inset-x-2 z-40 lg:hidden" style={{ bottom: 'calc(var(--nav-h) + var(--safe-bottom) + 6px)' }}>
+            className="vt-mini fixed inset-x-2 z-40 lg:hidden" style={{ bottom: 'calc(var(--nav-h) + var(--safe-bottom) + 6px)' }}>
             <div className="overflow-hidden rounded-[22px] glass-strong shadow-card">
               {/* swipe ← next, → previous, ↑ open the full player */}
               <motion.div drag dragConstraints={{ left: 0, right: 0, top: 0, bottom: 0 }} dragElastic={{ left: 0.3, right: 0.3, top: 0.25, bottom: 0.05 }} dragSnapToOrigin
@@ -37,7 +37,7 @@ export function MiniPlayer() {
                   else if (x > 70) { usePlayer.getState().prev(); haptic(); }
                 }}
                 className="flex h-[var(--mini-h)] touch-none items-center gap-3 px-2.5" onClick={() => setFull(true)}>
-                <Cover src={t.cover_url} seed={t.id} className={clsx('h-11 w-11 transition', playing && 'shadow-glow')} rounded="rounded-xl" />
+                <span data-beat className="block transition-transform duration-75"><Cover src={t.cover_url} seed={t.id} className={clsx('h-11 w-11 transition', playing && 'shadow-glow')} rounded="rounded-xl" /></span>
                 <AnimatePresence mode="wait" initial={false}>
                   <motion.div key={t.id} initial={{ opacity: 0, x: 14 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -14 }} transition={{ duration: 0.2 }} className="min-w-0 flex-1">
                     <div className="truncate text-sm font-semibold">{t.title}</div>
@@ -56,11 +56,11 @@ export function MiniPlayer() {
 
           {/* desktop */}
           <motion.div key="bar" initial={{ y: 100 }} animate={{ y: 0 }} exit={{ y: 100 }}
-            className="fixed inset-x-0 bottom-0 z-40 hidden h-[var(--player-h)] border-t border-white/[0.06] bg-ink-800/85 backdrop-blur-2xl lg:block">
+            className="vt-bar fixed inset-x-0 bottom-0 z-40 hidden h-[var(--player-h)] border-t border-white/[0.06] bg-ink-800/85 backdrop-blur-2xl lg:block">
             <div className="grid h-full grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_minmax(0,1fr)] items-center gap-6 px-5">
               <div className="flex min-w-0 items-center gap-3">
                 <button onClick={() => setFull(true)} className="group relative" aria-label="Развернуть плеер">
-                  <Cover src={t.cover_url} seed={t.id} className={clsx('h-14 w-14 transition', playing && 'shadow-glow')} rounded="rounded-xl" />
+                  <span data-beat className="block transition-transform duration-75"><Cover src={t.cover_url} seed={t.id} className={clsx('h-14 w-14 transition', playing && 'shadow-glow')} rounded="rounded-xl" /></span>
                   <span className="absolute inset-0 hidden place-items-center rounded-xl bg-black/50 group-hover:grid"><Maximize2 className="h-5 w-5" /></span>
                 </button>
                 <div className="min-w-0">

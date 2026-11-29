@@ -1,6 +1,7 @@
 'use client';
 import { useRef, useState } from 'react';
 import { clsx } from 'clsx';
+import { AnimatePresence, motion } from 'framer-motion';
 import { Loader2, Minus, Pause, Play, Plus, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from 'lucide-react';
 import { usePlayer } from '@/store/player';
 import { useShallow } from 'zustand/react/shallow';
@@ -17,7 +18,12 @@ export function PlayButton({ size = 'lg' }: { size?: 'sm' | 'md' | 'lg' }) {
   return (
     <button onClick={() => { haptic('medium'); toggle(); }} aria-label={playing ? 'Пауза' : 'Играть'}
       className={clsx('grid shrink-0 place-items-center rounded-full bg-white text-ink transition active:scale-95 hover:scale-105', size === 'lg' && 'shadow-[0_0_50px_-6px_rgba(255,77,109,.8)]', dim)}>
-      {buffering && playing ? <Loader2 className={clsx(ic, 'animate-spin')} /> : playing ? <Pause className={clsx(ic, 'fill-ink')} /> : <Play className={clsx(ic, 'ml-1 fill-ink')} />}
+      <AnimatePresence mode="popLayout" initial={false}>
+        <motion.span key={buffering && playing ? 'b' : playing ? 'pa' : 'pl'} className="grid place-items-center"
+          initial={{ scale: 0.3, rotate: -90, opacity: 0 }} animate={{ scale: 1, rotate: 0, opacity: 1 }} exit={{ scale: 0.3, rotate: 90, opacity: 0 }} transition={{ type: 'spring', stiffness: 520, damping: 26 }}>
+          {buffering && playing ? <Loader2 className={clsx(ic, 'animate-spin')} /> : playing ? <Pause className={clsx(ic, 'fill-ink')} /> : <Play className={clsx(ic, 'ml-1 fill-ink')} />}
+        </motion.span>
+      </AnimatePresence>
     </button>
   );
 }
