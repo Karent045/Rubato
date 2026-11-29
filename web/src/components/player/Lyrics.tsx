@@ -7,6 +7,8 @@ import { usePlayer } from '@/store/player';
 import { useUI } from '@/store/ui';
 import type { LyricLine, Track } from '@/lib/types';
 import { Spinner } from '../ui';
+import { keyWords } from '@/lib/lyricCues';
+import { useLyricNow } from './LyricWidgets';
 
 type Size = 'panel' | 'big' | 'side';
 interface Word { w: string; s: number; e: number }
@@ -46,7 +48,7 @@ export function Lyrics({ track, big, size }: { track: Track; big?: boolean; size
         {data?.can_edit && ownText && <button onClick={edit} className="btn-icon h-9 w-9 bg-black/20 backdrop-blur" aria-label="Редактировать текст"><Pencil className="h-4 w-4" /></button>}
         {sz !== 'side' && <button onClick={() => setLyricsFull(!lyricsFull)} className="btn-icon h-9 w-9 bg-black/20 backdrop-blur" aria-label="Текст на весь экран">{lyricsFull ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}</button>}
       </div>
-      {rows ? <Stage rows={rows} size={sz} credit={data?.source === 'lrclib'} /> : (
+      {rows ? <Stage rows={rows} size={sz} credit={data?.source === 'lrclib'} trackId={track.id} /> : (
         <div className="lyrics-mask h-full overflow-y-auto no-scrollbar py-[30%] pr-6">
           <p className={clsx('whitespace-pre-line font-sans font-extrabold leading-[1.3] tracking-[-0.01em] text-white/85', SIZE[sz])}>{data?.plain}</p>
           {data?.source === 'lrclib' && <p className="mt-8 text-xs text-fog-500">Текст: LRCLIB · без синхронизации</p>}
@@ -94,7 +96,7 @@ function useClock() {
   return () => { const r = ref.current; return r.playing ? r.pos + Math.min(1500, performance.now() - r.at) : r.pos; };
 }
 
-function Stage({ rows, size, credit }: { rows: Row[]; size: Size; credit: boolean }) {
+function Stage({ rows, size, credit, trackId }: { rows: Row[]; size: Size; credit: boolean; trackId: string }) {
   const now = useClock();
   const seek = usePlayer((s) => s.seek);
   const [active, setActive] = useState(-1);
@@ -136,6 +138,9 @@ function Stage({ rows, size, credit }: { rows: Row[]; size: Size; credit: boolea
     inner.current.style.transform = `translate3d(0, ${-offset.current}px, 0)`;
   };
   useLayoutEffect(place, [active, size]); // eslint-disable-line react-hooks/exhaustive-deps
+  // tell the live widgets what's being sung
+  useEffect(() => { const r = rows[active]; useLyricNow.getState().set(trackId, r?.kind === 'line' ? r.text : '', active); }, [active, rows, trackId]);
+  useEffect(() => () => useLyricNow.getState().clear(), []);
   useEffect(() => { const o = new ResizeObserver(() => place()); if (box.current) o.observe(box.current); return () => o.disconnect(); }); // eslint-disable-line react-hooks/exhaustive-deps
 
   const manual = (dy: number) => {
@@ -165,6 +170,7 @@ function Stage({ rows, size, credit }: { rows: Row[]; size: Size; credit: boolea
 
 const RowView = memo(function RowView({ r, i, active, size, onSeek }: { r: Row; i: number; active: number; size: Size; onSeek: () => void }) {
   const d = i - active; const cur = d === 0; const past = d < 0;
+  const keys = useMemo(() => (r.kind === 'line' ? keyWords(r.text) : new Map<number, string>()), [r]);
   if (r.kind === 'dots') {
     return (
       <button data-r={i} onClick={onSeek} className={clsx('lyr-dots mb-7 flex h-10 items-center gap-3 origin-left transition-all duration-700', cur ? 'opacity-100 scale-100' : 'opacity-0 scale-75 h-0 mb-0')} aria-label="Проигрыш">
@@ -177,7 +183,7 @@ const RowView = memo(function RowView({ r, i, active, size, onSeek }: { r: Row; 
       className={clsx('lyr-line mb-7 block w-full origin-left text-left font-sans font-extrabold leading-[1.22] tracking-[-0.015em] transition-[transform,opacity,filter] duration-700 ease-out', SIZE[size],
         cur ? 'lyr-cur scale-100 opacity-100' : past ? 'scale-[.96] opacity-40' : 'scale-[.96] opacity-[.55]')}
       style={{ filter: cur ? 'drop-shadow(0 0 22px rgba(255,255,255,.22))' : `blur(${Math.min(3, Math.abs(d) * (past ? 0.5 : 0.75))}px)` }}>
-      {cur ? r.words.map((w, k) => <span key={k} data-w className="lyr-w">{w.w}{k < r.words.length - 1 ? ' ' : ''}</span>)
+      {cur ? r.words.map((w, k) => <span key={k} data-w className={clsx('lyr-w', keys.has(k) && 'lyr-key')} style={keys.has(k) ? ({ ['--kc' as any]: keys.get(k) }) : undefined}>{w.w}{k < r.words.length - 1 ? ' ' : ''}</span>)
         : <span className={past ? 'text-white/70' : 'text-white/50'}>{r.text}</span>}
     </button>
   );

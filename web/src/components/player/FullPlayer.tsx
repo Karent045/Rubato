@@ -12,6 +12,7 @@ import { Waveform } from './Waveform';
 import { Visualizer } from './Visualizer';
 import { TransportControls, VolumeControl } from './Controls';
 import { Lyrics } from './Lyrics';
+import { LyricWidgets, WeatherOverlay } from './LyricWidgets';
 import { Queue, RadioBadge } from './Queue';
 import { ScSlot, ScTapHint } from './SoundCloudHost';
 import { isSoundCloud } from '@/lib/soundcloud';
@@ -45,6 +46,7 @@ function FullPlayerInner() {
   useEffect(() => { if (!sleepAt) return; const i = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(i); }, [sleepAt]);
   const mobilePanel = panel; // on phones the panel replaces artwork
   const land = useLandscapePhone();
+  const tint = useCoverTint(t?.cover_url);
 
   const share = () => t.share ? open({ type: 'share', kind: 'track', title: t.title, subtitle: t.artist, links: t.share, cover: t.cover_url }) : open({ type: 'edit-track', track: t });
 
@@ -54,6 +56,7 @@ function FullPlayerInner() {
       onDragEnd={(_, i) => { if (i.offset.y > 140 || i.velocity.y > 700) setFull(false); }}>
       {/* ambient background from the artwork */}
       <div className="pointer-events-none absolute inset-0">
+        {tint && <div className="absolute inset-0 transition-[background] duration-1000" style={{ background: `radial-gradient(110% 80% at 15% 10%, rgba(${tint},.62) 0%, rgba(${tint},0) 60%), radial-gradient(90% 70% at 90% 90%, rgba(${tint},.38) 0%, rgba(${tint},0) 65%)` }} />}
         {t.cover_url && (
           <div className="absolute left-0 top-0 h-1/4 w-1/4 origin-top-left scale-[4.6]">
             <img src={t.cover_url} alt="" className="h-full w-full object-cover opacity-45 blur-[22px] saturate-150" />
@@ -66,7 +69,8 @@ function FullPlayerInner() {
         )}
         <div className="absolute -left-1/4 -top-1/4 hidden h-[70vh] w-[70vh] rounded-full bg-wine-500/50 blur-[120px] animate-float lg:block" />
         <div className="absolute -bottom-1/4 -right-1/4 hidden h-[60vh] w-[60vh] rounded-full bg-ember/20 blur-[140px] animate-float [animation-delay:-6s] lg:block" />
-        <div className="absolute inset-0 bg-gradient-to-b from-ink/30 via-ink/60 to-ink" />
+        <div className={clsx('absolute inset-0 bg-gradient-to-b', tint ? 'from-ink/10 via-ink/40 to-ink/85' : 'from-ink/30 via-ink/60 to-ink')} />
+        <WeatherOverlay trackId={t.id} />
       </div>
 
       {land ? (
@@ -94,7 +98,7 @@ function FullPlayerInner() {
             {error && <p className="mt-1 text-center text-xs text-ember-300">{error}</p>}
             <div className="mt-1 origin-top scale-[.82]"><TransportControls /></div>
           </div>
-          <div className="min-h-0 min-w-0 flex-1">{panel === 'queue' ? <Queue /> : <Lyrics track={t} size="side" />}</div>
+          <div className="relative min-h-0 min-w-0 flex-1">{panel === 'queue' ? <Queue /> : <><Lyrics track={t} size="side" /><LyricWidgets trackId={t.id} cover={t.cover_url} compact /></>}</div>
         </div>
       ) : (
       <div className="relative mx-auto flex h-full max-w-6xl flex-col px-5 pt-[calc(var(--content-top)+8px)] pb-[calc(var(--safe-bottom)+14px)] sm:px-8">
@@ -170,13 +174,13 @@ function FullPlayerInner() {
           </div>
 
           {/* right column on desktop: lyrics / queue */}
-          <div className={clsx('hidden min-h-0 flex-col lg:flex', lyricsFull ? 'flex-1' : 'w-[400px] xl:w-[460px]')}>
+          <div className={clsx('hidden min-h-0 flex-col lg:flex', lyricsFull ? 'flex-1' : (panel ?? 'lyrics') === 'lyrics' ? 'w-[46%] max-w-[760px]' : 'w-[400px] xl:w-[460px]')}>
             <div className="mb-4 flex gap-2">
               <button onClick={() => setPanel('lyrics')} className={clsx('chip', (panel ?? 'lyrics') === 'lyrics' && 'chip-active')}>Текст</button>
               <button onClick={() => setPanel('queue')} className={clsx('chip', panel === 'queue' && 'chip-active')}>Очередь</button>
             </div>
-            <div className="glass min-h-0 flex-1 rounded-[28px] p-6">
-              {(panel ?? 'lyrics') === 'lyrics' ? <Lyrics track={t} big={lyricsFull} /> : <Queue />}
+            <div className="glass relative min-h-0 flex-1 overflow-hidden rounded-[28px] p-6">
+              {(panel ?? 'lyrics') === 'lyrics' ? <><Lyrics track={t} big={lyricsFull} /><LyricWidgets trackId={t.id} cover={t.cover_url} /></> : <Queue />}
             </div>
           </div>
         </div>
@@ -207,4 +211,32 @@ function useLandscapePhone() {
   const [on, setOn] = useState(() => typeof window !== 'undefined' && window.matchMedia(q).matches);
   useEffect(() => { const m = window.matchMedia(q); const f = () => setOn(m.matches); f(); m.addEventListener('change', f); return () => m.removeEventListener('change', f); }, []);
   return on;
+}
+
+/** The cover's main colour ("r,g,b") — the whole player is tinted with it. */
+const tintCache = new Map<string, string | null>();
+function useCoverTint(url?: string | null) {
+  const [c, setC] = useState<string | null>(url ? tintCache.get(url) ?? null : null);
+  useEffect(() => {
+    if (!url) { setC(null); return; }
+    if (tintCache.has(url)) { setC(tintCache.get(url)!); return; }
+    const im = new Image(); im.crossOrigin = 'anonymous';
+    im.onload = () => {
+      try {
+        const cv = document.createElement('canvas'); cv.width = cv.height = 24; const g = cv.getContext('2d')!; g.drawImage(im, 0, 0, 24, 24);
+        const d = g.getImageData(0, 0, 24, 24).data; let r = 0, gg = 0, b = 0, wsum = 0;
+        for (let i = 0; i < d.length; i += 4) {
+          const R = d[i], G = d[i + 1], B = d[i + 2]; const mx = Math.max(R, G, B), mn = Math.min(R, G, B);
+          const sat = mx ? (mx - mn) / mx : 0; const wgt = 0.15 + sat * sat * (mx > 40 && mx < 250 ? 1 : 0.2);   // prefer vivid colours
+          r += R * wgt; gg += G * wgt; b += B * wgt; wsum += wgt;
+        }
+        let [R, G, B] = [r / wsum, gg / wsum, b / wsum];
+        const mx = Math.max(R, G, B) || 1; const k = Math.min(1.9, 200 / mx); [R, G, B] = [R * k, G * k, B * k];   // lift dark covers
+        const v = `${Math.round(R)},${Math.round(G)},${Math.round(B)}`; tintCache.set(url, v); setC(v);
+      } catch { tintCache.set(url, null); setC(null); }
+    };
+    im.onerror = () => { tintCache.set(url, null); setC(null); };
+    im.src = url;
+  }, [url]);
+  return c;
 }
