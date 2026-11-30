@@ -1,0 +1,13 @@
+services:
+  clipfarm:
+    build: .
+    image: clipfarm:0.6
+    restart: unless-stopped        # сам поднимается после перезагрузки сервера
+    ports:
+      - "8765:8765"
+    environment:
+      CLIPFARM_PASSWORD: "${CLIPFARM_PASSWORD:?задайте пароль в файле .env}"
+      TZ: Europe/Berlin
+      # CLIPFARM_PUBLIC_URL: https://clips.example.com
+    volumes:
+      - ./data:/data               # база, записи, ролики, секреты — переживают обновления

@@ -1,0 +1,23 @@
+# Render Blueprint для Clip Farm: Dashboard → New → Blueprint → этот репозиторий, ветка clip-farm.
+# Один Docker-сервис + постоянный диск. Postgres не нужен (база SQLite лежит на диске).
+services:
+  - type: web
+    name: clip-farm
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    region: frankfurt
+    # Starter (0.5 CPU, 512 МБ) — дешевле всего, монтаж идёт медленно, в 1 поток.
+    # Если в логах появится «Out of memory» — смените тип на Standard (1 CPU, 2 ГБ) в Settings → Instance Type.
+    plan: 0.5c-512mb
+    healthCheckPath: /api/auth/status
+    envVars:
+      - key: CLIPFARM_PASSWORD      # пароль для входа в интерфейс (не короче 8 символов)
+        sync: false
+      - key: TZ
+        value: Europe/Berlin
+      - key: CLIPFARM_FFMPEG_THREADS
+        value: "1"
+    disk:
+      name: clipfarm-data
+      mountPath: /data
+      sizeGB: 20                    # записи хранятся по настройке «лимит диска»; 20 ГБ ≈ $5/мес

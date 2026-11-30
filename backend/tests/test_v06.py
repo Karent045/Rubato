@@ -1,0 +1,223 @@
+"""v0.6: отметки «Клип сейчас!», !clip в чате, Telegram-бот, серверный режим."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from datetime import timedelta
+
+import httpx
+from fastapi.testclient import TestClient
+
+from clipfarm.app import create_app
+from clipfarm.config import AppConfig, Paths
+from clipfarm.db import utcnow
+from clipfarm.models import Account, AccountStatus, Clip, ClipStatus, LogEntry, Marker, Platform, Streamer
+from clipfarm.moments.detect import ForcedMark, chat_clip_marks, pick_moments, score_series
+from clipfarm.moments.signals import ChatSeries
+from clipfarm.secrets import FileSecrets, SecretStore
+from clipfarm.services import settings_store
+from clipfarm.workers.telegram import TelegramWorker
+
+
+def _chat(n: int, msgs=()) -> ChatSeries:
+    return ChatSeries([0.0] * n, {k: [0.0] * n for k in ("laugh", "hype", "shock")}, list(msgs), len(msgs))
+
+
+# ---------- отметки ----------
+
+def test_forced_marks_make_clip_even_in_quiet_stream():
+    n = 300
+    chat = _chat(n)
+    audio = [-30.0] * n
+    score, parts = score_series(chat, audio, [], n)
+    ms = pick_moments(score, parts, audio, chat, [], min_score=60, max_count=0, min_len=15, max_len=60,
+                      forced=[ForcedMark(t=120, source="button", ids=[7]), ForcedMark(t=125, source="telegram", ids=[8])])
+    assert len(ms) == 1  # две близкие отметки — один ролик
+    m = ms[0]
+    assert m.category == "marker" and m.start < 120 < m.end and m.end <= 129
+    assert 15 <= m.end - m.start <= 60
+    assert m.signals["markers"] == 2 and m.signals["marker_ids"] == [7, 8]
+
+
+def test_chat_clip_command_needs_distinct_viewers():
+    spam = [(10.0, "bob", "!clip"), (12.0, "bob", "!clip"), (13.0, "bob", "!клип")]
+    assert chat_clip_marks(_chat(100, spam), 2) == []
+    crowd = spam + [(20.0, "ann", "!CLIP это было мощно"), (80.0, "zed", "!clip")]
+    marks = chat_clip_marks(_chat(100, crowd), 2)
+    assert len(marks) == 1 and marks[0].t == 10.0 and marks[0].count == 2 and marks[0].source == "chat"
+    assert chat_clip_marks(_chat(100, crowd), 0) == []  # выключено
+
+
+def test_marker_api_requires_live(client):
+    sid = client.post("/api/streamers", json={"login": "tester"}).json()["id"]
+    r = client.post(f"/api/streamers/{sid}/markers", json={})
+    assert r.status_code == 409
+    client.app.state.recorder.sessions[sid] = object()
+    try:
+        r = client.post(f"/api/streamers/{sid}/markers", json={"note": "вот это да"})
+        assert r.status_code == 201, r.text
+        assert r.json()["source"] == "button"
+    finally:
+        client.app.state.recorder.sessions.pop(sid)
+    assert len(client.get("/api/markers").json()) == 1
+    st = client.get("/api/stats?days=7").json()
+    assert st["totals"]["markers"] == 1 and len(st["days"]) == 7
+
+
+# ---------- серверный режим ----------
+
+def test_password_login(tmp_path):
+    cfg = AppConfig(paths=Paths(tmp_path), password="correct-horse")
+    app = create_app(cfg, start_workers=False)
+    with TestClient(app) as c:
+        assert c.get("/api/auth/status").json() == {"password": True, "server": False}
+        assert c.get("/api/streamers").status_code == 401
+        assert c.post("/api/auth/login", json={"password": "nope"}).status_code == 401
+        tok = c.post("/api/auth/login", json={"password": "correct-horse"}).json()["token"]
+        assert c.get("/api/streamers", headers={"X-ClipFarm-Token": tok}).status_code == 200
+
+
+def test_web_ui_served(tmp_path):
+    web = tmp_path / "web"
+    web.mkdir()
+    (web / "index.html").write_text("<html>clip farm</html>")
+    app = create_app(AppConfig(paths=Paths(tmp_path / "d"), password="12345678", web_dir=web), start_workers=False)
+    with TestClient(app) as c:
+        assert "clip farm" in c.get("/").text
+        assert c.get("/api/streamers").status_code == 401
+
+
+def test_file_secrets(tmp_path):
+    fs = FileSecrets(tmp_path / "secrets.json")
+    fs.set("a", "1")
+    assert fs.get("a") == "1"
+    fs.delete("a")
+    assert fs.get("a") is None
+
+
+# ---------- Telegram ----------
+
+class FakeTelegram:
+    def __init__(self) -> None:
+        self.sent: list[tuple[str, dict]] = []
+        self.updates: list[dict] = []
+
+    def handler(self, req: httpx.Request) -> httpx.Response:
+        method = req.url.path.rsplit("/", 1)[-1]
+        if req.headers.get("content-type", "").startswith("application/json"):
+            data = json.loads(req.content or b"{}")
+        else:
+            data = {"multipart": True, "body": req.content}
+        self.sent.append((method, data))
+        if method == "getMe":
+            return httpx.Response(200, json={"ok": True, "result": {"username": "clipfarm_test_bot"}})
+        if method == "getUpdates":
+            ups, self.updates = self.updates, []
+            return httpx.Response(200, json={"ok": True, "result": ups})
+        return httpx.Response(200, json={"ok": True, "result": True})
+
+
+def test_telegram_link_commands_and_buttons(config, memory_keyring):
+    tg = FakeTelegram()
+    secrets = SecretStore()
+    secrets.set("telegram_bot_token", "123:ABC")
+    app = create_app(config, secrets=secrets, start_workers=False)
+    db = app.state.db
+    w = TelegramWorker(db, config.paths, secrets, transport=httpx.MockTransport(tg.handler),
+                       is_live=lambda sid: True, poll_timeout=0)
+    clip_file = config.paths.clips / "tester" / "c.mp4"
+    clip_file.parent.mkdir(parents=True, exist_ok=True)
+    clip_file.write_bytes(b"\0" * 2048)
+    with db.session() as s:
+        st = Streamer(login="tester", display_name="Tester")
+        acc = Account(platform=Platform.TIKTOK, external_id="u1", display_name="tt", status=AccountStatus.OK)
+        st.accounts.append(acc)
+        s.add(st)
+        s.flush()
+        c = Clip(streamer_id=st.id, title="Лучший момент", score=88, source_start_s=0, source_end_s=20, status=ClipStatus.RENDERED,
+                 file_path=str(clip_file), duration_s=20, origin="marker")
+        s.add(c)
+        s.commit()
+        clip_id = c.id
+
+    async def main():
+        link = await w.begin_link()
+        assert link["url"].startswith("https://t.me/clipfarm_test_bot?start=")
+        # чужой код и чужой чат игнорируются
+        await w._handle({"update_id": 1, "message": {"chat": {"id": 555, "type": "private"}, "text": "/start wrong"}})
+        with db.session() as s:
+            assert settings_store.load_settings(s).telegram_chat_id is None
+        await w._handle({"update_id": 2, "message": {"chat": {"id": 42, "type": "private"},
+                                                     "text": f"/start {link['code']}"}})
+        with db.session() as s:
+            st_ = settings_store.load_settings(s)
+            assert st_.telegram_chat_id == "42" and st_.telegram_enabled
+
+        await w._handle({"update_id": 3, "message": {"chat": {"id": 42}, "text": "/status"}})
+        assert "В эфире: Tester" in tg.sent[-1][1]["text"]
+        await w._handle({"update_id": 4, "message": {"chat": {"id": 42}, "text": "/clip"}})
+        assert "Отмечено: Tester" in tg.sent[-1][1]["text"]
+        with db.session() as s:
+            assert s.query(Marker).one().source == "telegram"
+
+        # новое событие «ролик готов» → видео с кнопками
+        assert await w.flush_events("42") == 0  # первый проход ставит курсор
+        with db.session() as s:
+            s.add(LogEntry(level="INFO", source="render", message="ok", event="render_done", ref=clip_id,
+                           ts=utcnow()))
+            s.commit()
+        assert await w.flush_events("42") == 1
+        method, data = tg.sent[-1]
+        assert method == "sendVideo" and data["multipart"]
+        assert b"queue:%d" % clip_id in data["body"]
+
+        # кнопка «В очередь»
+        await w._handle({"update_id": 5, "callback_query": {"id": "cb", "data": f"queue:{clip_id}",
+                                                            "message": {"chat": {"id": 42}}}})
+        assert "В очереди" in tg.sent[-1][1]["text"]
+        with db.session() as s:
+            assert s.get(Clip, clip_id).status == ClipStatus.PENDING_PUBLISH
+        # из чужого чата кнопки не работают
+        n = len(tg.sent)
+        await w._handle({"update_id": 6, "callback_query": {"id": "x", "data": f"del:{clip_id}",
+                                                            "message": {"chat": {"id": 1}}}})
+        assert len(tg.sent) == n
+        await w.stop()
+
+    with TestClient(app):
+        asyncio.run(main())
+
+
+def test_marker_becomes_clip_in_analysis(config, tmp_path):
+    """Тихий кусок без всплесков: роликов нет, но отметка «Клип сейчас!» даёт ролик и связывается с ним."""
+    import subprocess
+
+    from clipfarm.models import Recording, RecordingStatus
+    from clipfarm.services.moments import analyze_recording
+
+    src = tmp_path / "quiet.ts"
+    subprocess.run([
+        "ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25:duration=60",
+        "-f", "lavfi", "-i", "sine=frequency=300:duration=60", "-c:v", "libx264", "-preset", "ultrafast",
+        "-pix_fmt", "yuv420p", "-c:a", "aac", "-f", "mpegts", str(src)], check=True)
+    app = create_app(config, start_workers=False)
+    db = app.state.db
+    start = utcnow() - timedelta(minutes=5)
+    with db.session() as s:
+        st = Streamer(login="m", display_name="M", edit_settings={"auto_render": False})
+        s.add(st)
+        s.flush()
+        rec = Recording(streamer_id=st.id, started_at=start, status=RecordingStatus.DONE, kind="live",
+                        file_path=str(src), duration_s=60)
+        s.add(rec)
+        s.add(Marker(streamer_id=st.id, ts=start + timedelta(seconds=40), source="button"))
+        s.add(Marker(streamer_id=st.id, ts=start - timedelta(minutes=20), source="button"))  # другая часть
+        s.commit()
+        clips = analyze_recording(s, rec, config.paths, twitch=None, llm=None)
+        s.commit()
+        assert len(clips) == 1
+        c = clips[0]
+        assert c.origin == "marker" and c.source_start_s < 40 < c.source_end_s
+        linked = s.query(Marker).filter(Marker.clip_id.is_not(None)).all()
+        assert [m.clip_id for m in linked] == [c.id]

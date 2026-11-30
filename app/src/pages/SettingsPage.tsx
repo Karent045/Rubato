@@ -1,0 +1,191 @@
+import { CheckCircle2, KeyRound, Trash2 } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { TelegramPanel } from "../components/TelegramPanel";
+import { Button, Card, ErrorBox, Field, Info, Spinner, Toggle, inputCls } from "../components/ui";
+import { useSaveSettings, useSecretMutations, useSecrets, useSettings } from "../lib/hooks";
+import type { AppSettings, AppSettingsOut } from "../lib/types";
+
+const SECRET_HINTS: Record<string, string> = {
+  twitch_client_id: "Создайте приложение на dev.twitch.tv/console → Applications. Нужен для отслеживания онлайна и Get Clips API.",
+  twitch_client_secret: "Секрет того же приложения Twitch. Хранится в Диспетчере учётных данных Windows, не в файлах.",
+  llm_api_key: "Ключ API выбранного LLM-провайдера. Используется для поиска моментов и генерации заголовков.",
+  telegram_bot_token: "Токен бота от @BotFather. Хранится в защищённом хранилище, в интерфейс не возвращается.",
+  tiktok_client_key: "Client key приложения на developers.tiktok.com → Manage apps → ваше приложение → Credentials.",
+  tiktok_client_secret: "Client secret того же приложения. Хранится в Диспетчере учётных данных Windows.",
+};
+
+export function SecretRow({ name, label, isSet }: { name: string; label: string; isSet: boolean }) {
+  const [value, setValue] = useState("");
+  const { set, remove } = useSecretMutations();
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-1.5 text-sm text-slate-300">
+        {label}
+        <Info text={SECRET_HINTS[name] ?? ""} />
+        {isSet && (
+          <span className="ml-auto flex items-center gap-1 text-xs text-emerald-400">
+            <CheckCircle2 className="h-3.5 w-3.5" /> сохранён
+          </span>
+        )}
+      </div>
+      <form
+        className="flex gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          set.mutate({ name, value }, { onSuccess: () => setValue("") });
+        }}
+      >
+        <input
+          type="password"
+          autoComplete="off"
+          className={inputCls}
+          placeholder={isSet ? "•••••••• (введите, чтобы заменить)" : "не задан"}
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+        />
+        <Button type="submit" variant="primary" disabled={!value.trim()} loading={set.isPending}>
+          <KeyRound className="h-4 w-4" />
+          Сохранить
+        </Button>
+        {isSet && (
+          <Button type="button" variant="ghost" onClick={() => remove.mutate(name)} loading={remove.isPending} title="Удалить">
+            <Trash2 className="h-4 w-4" />
+          </Button>
+        )}
+      </form>
+      <ErrorBox error={set.error ?? remove.error} />
+    </div>
+  );
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <Card>
+      <h2 className="mb-4 text-lg font-semibold">{title}</h2>
+      <div className="space-y-4">{children}</div>
+    </Card>
+  );
+}
+
+function ToggleRow({ label, hint, checked, onChange }: { label: string; hint: string; checked: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <div className="flex items-center justify-between">
+      <span className="flex items-center gap-1.5 text-sm text-slate-300">
+        {label} <Info text={hint} />
+      </span>
+      <Toggle checked={checked} onChange={onChange} label={label} />
+    </div>
+  );
+}
+
+function SettingsForm({ initial }: { initial: AppSettingsOut }) {
+  const [f, setF] = useState<AppSettings>(initial);
+  useEffect(() => setF(initial), [initial]);
+  const save = useSaveSettings();
+  const secrets = useSecrets();
+  const set = <K extends keyof AppSettings>(k: K, v: AppSettings[K]) => setF((p) => ({ ...p, [k]: v }));
+  const dirty = JSON.stringify(f) !== JSON.stringify(Object.fromEntries(Object.keys(f).map((k) => [k, initial[k as keyof AppSettings]])));
+  const secret = (name: string) =>
+    secrets.data ? <SecretRow key={name} name={name} label={secrets.data.labels[name]} isSet={secrets.data.secrets[name]} /> : null;
+
+  return (
+    <div className="mx-auto max-w-3xl space-y-4 pb-24">
+      <h1 className="text-2xl font-semibold">Настройки</h1>
+
+      <Section title="Twitch">
+        {secret("twitch_client_id")}
+        {secret("twitch_client_secret")}
+      </Section>
+
+      <Section title="LLM и распознавание речи">
+        <Field label="Провайдер" hint="OpenAI, Anthropic или любой OpenAI-совместимый сервер (например, локальный).">
+          <select className={inputCls} value={f.llm_provider} onChange={(e) => set("llm_provider", e.target.value as AppSettings["llm_provider"])}>
+            <option value="openai">OpenAI</option>
+            <option value="anthropic">Anthropic</option>
+            <option value="openai_compatible">OpenAI-совместимый</option>
+          </select>
+        </Field>
+        <Field label="Модель" hint="Идентификатор модели у провайдера. Лучше брать быструю и недорогую — запросов будет много.">
+          <input className={inputCls} value={f.llm_model} onChange={(e) => set("llm_model", e.target.value)} placeholder="например, имя модели из документации провайдера" />
+        </Field>
+        {f.llm_provider === "openai_compatible" && (
+          <Field label="Base URL" hint="Адрес OpenAI-совместимого API, например http://localhost:11434/v1">
+            <input className={inputCls} value={f.llm_base_url ?? ""} onChange={(e) => set("llm_base_url", e.target.value || null)} />
+          </Field>
+        )}
+        {secret("llm_api_key")}
+        <div className="grid grid-cols-2 gap-4">
+          <Field label="Модель Whisper" hint="Больше — точнее, но медленнее. На GPU разумно small/medium, на CPU — base/small.">
+            <select className={inputCls} value={f.whisper_model} onChange={(e) => set("whisper_model", e.target.value as AppSettings["whisper_model"])}>
+              {["tiny", "base", "small", "medium", "large-v3"].map((m) => (
+                <option key={m}>{m}</option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Устройство" hint="«Авто» — GPU (CUDA), если доступен, иначе CPU.">
+            <select className={inputCls} value={f.whisper_device} onChange={(e) => set("whisper_device", e.target.value as AppSettings["whisper_device"])}>
+              <option value="auto">Авто</option>
+              <option value="cuda">GPU (CUDA)</option>
+              <option value="cpu">CPU</option>
+            </select>
+          </Field>
+        </div>
+      </Section>
+
+      <Section title="Публикация">
+        <p className="text-sm text-muted">Аккаунты TikTok, YouTube и Instagram подключаются в разделе «Аккаунты» (иконка пользователя в верхней панели).</p>
+      </Section>
+
+      <Section title="Папки и диск">
+        <Field label="Папка записей" hint={`Пусто — по умолчанию: ${initial.effective_recordings_dir}`}>
+          <input className={inputCls} value={f.recordings_dir ?? ""} onChange={(e) => set("recordings_dir", e.target.value || null)} placeholder={initial.effective_recordings_dir} />
+        </Field>
+        <Field label="Папка роликов" hint={`Пусто — по умолчанию: ${initial.effective_clips_dir}`}>
+          <input className={inputCls} value={f.clips_dir ?? ""} onChange={(e) => set("clips_dir", e.target.value || null)} placeholder={initial.effective_clips_dir} />
+        </Field>
+        <Field label="Лимит диска, ГБ" hint="При превышении самые старые обработанные записи удаляются автоматически.">
+          <input type="number" min={5} className={inputCls} value={f.disk_limit_gb} onChange={(e) => set("disk_limit_gb", Number(e.target.value))} />
+        </Field>
+        <p className="text-xs text-muted">Данные приложения: {initial.data_dir}</p>
+      </Section>
+
+      <Section title="Система">
+        <ToggleRow label="Автозапуск с Windows" hint="Запускать Clip Farm при входе в Windows — сразу в трей, запись начнётся сама." checked={f.autostart} onChange={(v) => set("autostart", v)} />
+        <ToggleRow label="Сворачивать в трей" hint="Крестик прячет окно в трей: запись, монтаж и публикация продолжаются. Выход — правой кнопкой по значку в трее." checked={f.minimize_to_tray} onChange={(v) => set("minimize_to_tray", v)} />
+      </Section>
+
+      <Section title="Музыка (Rubato)">
+        <Field label="Адрес сервера Rubato" hint="Сервер вашей музыкальной платформы Rubato. После смены адреса войдите заново во вкладке «Музыка».">
+          <input className={inputCls} value={f.rubato_url} onChange={(e) => set("rubato_url", e.target.value.trim())} placeholder="https://…" />
+        </Field>
+      </Section>
+
+      <Section title="Telegram-бот: ферма в кармане">
+        <TelegramPanel />
+        {secret("telegram_bot_token")}
+      </Section>
+
+      <div className="fixed bottom-0 left-0 right-0 border-t border-line bg-panel/95 px-6 py-3 backdrop-blur">
+        <div className="mx-auto flex max-w-3xl items-center justify-end gap-3">
+          <div className="flex-1">
+            <ErrorBox error={save.error} />
+          </div>
+          {save.isSuccess && !dirty && <span className="text-sm text-emerald-400">Сохранено</span>}
+          <Button variant="ghost" disabled={!dirty} onClick={() => setF(initial)}>
+            Сбросить
+          </Button>
+          <Button variant="primary" disabled={!dirty} loading={save.isPending} onClick={() => save.mutate(f)}>
+            Сохранить
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function SettingsPage() {
+  const { data, error, isLoading } = useSettings();
+  if (isLoading) return <Spinner className="mx-auto mt-20 h-8 w-8" />;
+  if (error || !data) return <ErrorBox error={error} />;
+  return <SettingsForm initial={data} />;
+}
