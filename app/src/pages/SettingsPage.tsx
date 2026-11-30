@@ -10,6 +10,7 @@ const SECRET_HINTS: Record<string, string> = {
   twitch_client_secret: "Секрет того же приложения Twitch. Хранится в Диспетчере учётных данных Windows, не в файлах.",
   llm_api_key: "Ключ API выбранного LLM-провайдера. Используется для поиска моментов и генерации заголовков.",
   telegram_bot_token: "Токен бота от @BotFather. Хранится в защищённом хранилище, в интерфейс не возвращается.",
+  groq_api_key: "Бесплатный ключ: console.groq.com → API Keys → Create API Key. Нужен для субтитров Whisper Large v3 в облаке.",
   tiktok_client_key: "Client key приложения на developers.tiktok.com → Manage apps → ваше приложение → Credentials.",
   tiktok_client_secret: "Client secret того же приложения. Хранится в Диспетчере учётных данных Windows.",
 };
@@ -97,7 +98,7 @@ function SettingsForm({ initial }: { initial: AppSettingsOut }) {
         {secret("twitch_client_secret")}
       </Section>
 
-      <Section title="LLM и распознавание речи">
+      <Section title="LLM (заголовки и описания)">
         <Field label="Провайдер" hint="OpenAI, Anthropic или любой OpenAI-совместимый сервер (например, локальный).">
           <select className={inputCls} value={f.llm_provider} onChange={(e) => set("llm_provider", e.target.value as AppSettings["llm_provider"])}>
             <option value="openai">OpenAI</option>
@@ -114,22 +115,51 @@ function SettingsForm({ initial }: { initial: AppSettingsOut }) {
           </Field>
         )}
         {secret("llm_api_key")}
-        <div className="grid grid-cols-2 gap-4">
-          <Field label="Модель Whisper" hint="Больше — точнее, но медленнее. На GPU разумно small/medium, на CPU — base/small.">
-            <select className={inputCls} value={f.whisper_model} onChange={(e) => set("whisper_model", e.target.value as AppSettings["whisper_model"])}>
-              {["tiny", "base", "small", "medium", "large-v3"].map((m) => (
-                <option key={m}>{m}</option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Устройство" hint="«Авто» — GPU (CUDA), если доступен, иначе CPU.">
-            <select className={inputCls} value={f.whisper_device} onChange={(e) => set("whisper_device", e.target.value as AppSettings["whisper_device"])}>
-              <option value="auto">Авто</option>
-              <option value="cuda">GPU (CUDA)</option>
-              <option value="cpu">CPU</option>
-            </select>
-          </Field>
-        </div>
+      </Section>
+
+      <Section title="Распознавание речи и субтитры">
+        <Field label="Когда делать субтитры" hint="«По кнопке» — только в роликах, где нажали «Применить субтитры» (в галерее или в Telegram). «Во всех» — в каждом ролике.">
+          <select className={inputCls} value={f.subtitles_mode} onChange={(e) => set("subtitles_mode", e.target.value as AppSettings["subtitles_mode"])}>
+            <option value="manual">По кнопке «Применить субтитры»</option>
+            <option value="auto">Во всех роликах</option>
+          </select>
+        </Field>
+        <Field label="Чем распознавать" hint="«Облако» — Whisper Large v3 (самая точная) через Groq, сервер не нагружается. «На этом компьютере» — faster-whisper, нужна видеокарта или сильный процессор.">
+          <select className={inputCls} value={f.stt_engine} onChange={(e) => set("stt_engine", e.target.value as AppSettings["stt_engine"])}>
+            <option value="auto">Авто: облако, если есть ключ</option>
+            <option value="cloud">Облако (Groq)</option>
+            <option value="local">На этом компьютере</option>
+          </select>
+        </Field>
+        {f.stt_engine !== "local" && (
+          <>
+            <Field label="Облачная модель" hint="Large v3 — максимальная точность. Turbo — быстрее, точность чуть ниже.">
+              <select className={inputCls} value={f.stt_cloud_model} onChange={(e) => set("stt_cloud_model", e.target.value as AppSettings["stt_cloud_model"])}>
+                <option value="whisper-large-v3">Whisper Large v3 (лучшая)</option>
+                <option value="whisper-large-v3-turbo">Whisper Large v3 Turbo</option>
+              </select>
+            </Field>
+            {secret("groq_api_key")}
+          </>
+        )}
+        {f.stt_engine !== "cloud" && (
+          <div className="grid grid-cols-2 gap-4">
+            <Field label="Модель Whisper (локально)" hint="Больше — точнее, но медленнее. На GPU разумно medium/large-v3, на CPU — small.">
+              <select className={inputCls} value={f.whisper_model} onChange={(e) => set("whisper_model", e.target.value as AppSettings["whisper_model"])}>
+                {["tiny", "base", "small", "medium", "large-v3"].map((m) => (
+                  <option key={m}>{m}</option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Устройство" hint="«Авто» — GPU (CUDA), если доступен, иначе CPU.">
+              <select className={inputCls} value={f.whisper_device} onChange={(e) => set("whisper_device", e.target.value as AppSettings["whisper_device"])}>
+                <option value="auto">Авто</option>
+                <option value="cuda">GPU (CUDA)</option>
+                <option value="cpu">CPU</option>
+              </select>
+            </Field>
+          </div>
+        )}
       </Section>
 
       <Section title="Публикация">

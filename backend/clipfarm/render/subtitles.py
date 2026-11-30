@@ -58,6 +58,52 @@ def transcribe(audio_path: Path, *, model: str = "small", device: str = "auto", 
     return words
 
 
+GROQ_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
+
+
+def transcribe_api(audio_path: Path, *, api_key: str, ffmpeg: str, model: str = "whisper-large-v3",
+                   language: str | None = "ru", url: str = GROQ_URL, http=None) -> list[Word]:
+    """Whisper Large v3 в облаке (Groq, OpenAI-совместимый API) — лучшая точность без нагрузки на сервер.
+
+    Звук сжимается в моно 16 кГц Opus (~0.25 МБ/мин), чтобы уложиться в лимит размера файла."""
+    import subprocess
+    import tempfile
+
+    import httpx
+
+    with tempfile.TemporaryDirectory(prefix="cf_stt_") as tmp:
+        a = Path(tmp) / "a.ogg"
+        r = subprocess.run([ffmpeg, "-loglevel", "error", "-y", "-i", str(audio_path), "-vn", "-ac", "1", "-ar", "16000",
+                            "-c:a", "libopus", "-b:a", "24k", str(a)], capture_output=True, timeout=300,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if r.returncode != 0 or not a.is_file():
+            raise RuntimeError("не удалось извлечь звук: " + r.stderr.decode(errors="replace")[-200:])
+        data = {"model": model, "response_format": "verbose_json", "timestamp_granularities[]": "word",
+                "temperature": "0"}
+        if language:
+            data["language"] = language
+        client = http or httpx.Client(timeout=httpx.Timeout(20, read=180))
+        try:
+            with a.open("rb") as fh:
+                resp = client.post(url, headers={"Authorization": f"Bearer {api_key}"}, data=data,
+                                   files={"file": ("audio.ogg", fh, "audio/ogg")})
+        finally:
+            if http is None:
+                client.close()
+    if resp.status_code == 401:
+        raise RuntimeError("ключ Groq неверный (Настройки → Распознавание речи)")
+    if resp.status_code == 429:
+        raise RuntimeError("исчерпан бесплатный лимит Groq — попробуйте позже")
+    if resp.status_code >= 400:
+        raise RuntimeError(f"сервис распознавания: HTTP {resp.status_code} {resp.text[:200]}")
+    out: list[Word] = []
+    for w in resp.json().get("words") or []:
+        t = str(w.get("word", "")).strip()
+        if t:
+            out.append(Word(float(w["start"]), float(w["end"]), t))
+    return out
+
+
 def _ass_color(hex_color: str, alpha: int = 0) -> str:
     r, g, b = hex_rgb(hex_color)
     return f"&H{alpha:02X}{b:02X}{g:02X}{r:02X}"

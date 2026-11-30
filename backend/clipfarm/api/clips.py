@@ -38,6 +38,7 @@ def clip_out(c: Clip) -> ClipOut:
     out.has_source = bool(c.source_path and Path(c.source_path).is_file())
     out.has_video = bool(c.file_path and Path(c.file_path).is_file())
     out.has_thumbnail = bool(c.thumbnail_path and Path(c.thumbnail_path).is_file())
+    out.has_words = bool(c.words)
     return out
 
 

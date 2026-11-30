@@ -1,4 +1,4 @@
-import { CalendarClock, Clapperboard, Film, Rocket, Save, Send, Trash2, Upload, Wand2, X } from "lucide-react";
+import { CalendarClock, Captions, Clapperboard, Film, Rocket, Save, Send, Trash2, Upload, Wand2, X } from "lucide-react";
 import { useMemo, useRef, useState, type DragEvent } from "react";
 import { mediaUrl } from "../lib/api";
 import { duration } from "../lib/format";
@@ -91,7 +91,7 @@ function ClipThumb({ c, className }: { c: Clip; className?: string }) {
 }
 
 function RenderControls({ clip }: { clip: Clip }) {
-  const { render, cancel } = useRenderActions();
+  const { render, cancel, subtitles } = useRenderActions();
   const toast = useToast();
   const busy = clip.render_status === "queued" || clip.render_status === "rendering";
   return (
@@ -138,6 +138,33 @@ function RenderControls({ clip }: { clip: Clip }) {
           }
         >
           <Wand2 className="h-4 w-4" /> {clip.render_status === "done" ? "Перемонтировать" : "Смонтировать"}
+        </Button>
+      )}
+      {!busy && (clip.has_source || clip.has_video) && (
+        <Button
+          variant={clip.subtitles ? "ghost" : "primary"}
+          className="w-full"
+          loading={subtitles.isPending}
+          onClick={() =>
+            subtitles.mutate(
+              { id: clip.id, enabled: !clip.subtitles },
+              {
+                onSuccess: () =>
+                  toast({
+                    kind: "info",
+                    title: clip.subtitles ? "Субтитры убираются" : "💬 Делаю субтитры",
+                    text: clip.subtitles
+                      ? "Ролик перемонтируется без них."
+                      : clip.has_words
+                        ? "Речь уже распознана — перемонтирую."
+                        : "Распознаю речь (Whisper Large v3) и перемонтирую ролик.",
+                  }),
+                onError: (e) => toast({ kind: "error", title: "Не получилось", text: errText(e) }),
+              },
+            )
+          }
+        >
+          <Captions className="h-4 w-4" /> {clip.subtitles ? "Убрать субтитры" : "Применить субтитры"}
         </Button>
       )}
     </div>

@@ -21,7 +21,15 @@ import httpx
 from sqlalchemy import func, select
 
 from ..db import Database, utcnow
-from ..models import Clip, ClipStatus, LogEntry, Marker, Publication, PublicationStatus, Streamer
+from ..models import (
+    Clip,
+    ClipStatus,
+    LogEntry,
+    Marker,
+    Publication,
+    PublicationStatus,
+    Streamer,
+)
 from ..secrets import SecretStore
 from ..services import clip_ops, settings_store
 from ..services.publishing import PublishError
@@ -263,6 +271,13 @@ class TelegramWorker:
                         clip_ops.delete_clip(s, c, self.paths)
                         s.commit()
                         return "🗑 Удалён"
+                    if action == "subs":
+                        if c.render_status == "rendering":
+                            return "Ролик монтируется — попробуйте через минуту"
+                        c.subtitles = True
+                        c.render_status, c.render_progress, c.render_error = "queued", 0, None
+                        s.commit()
+                        return "💬 Делаю субтитры — пришлю обновлённое видео"
                     if action in ("now", "queue"):
                         n = clip_ops.publish_to_streamer_accounts(s, c, action)
                         s.commit()
@@ -340,6 +355,7 @@ class TelegramWorker:
                     "score": c.score, "dur": c.duration_s, "file": c.file_path, "thumb": c.thumbnail_path,
                     "w": c.width, "h": c.height, "queued": bool(pubs), "has_acc": bool(c.streamer.accounts),
                     "marker": c.origin == "marker",
+                    "subs": bool(c.subtitles),
                 }
 
         info = await asyncio.to_thread(load)
@@ -351,6 +367,8 @@ class TelegramWorker:
         buttons = [[{"text": "🚀 Сейчас", "callback_data": f"now:{clip_id}"},
                     {"text": "📅 В очередь", "callback_data": f"queue:{clip_id}"}],
                    [{"text": "🗑 Удалить", "callback_data": f"del:{clip_id}"}]]
+        if not info["subs"]:
+            buttons[1].insert(0, {"text": "💬 Субтитры", "callback_data": f"subs:{clip_id}"})
         if not info["has_acc"]:
             buttons = [buttons[1]]
             caption += "\n<i>Аккаунт для публикации не привязан к стримеру</i>"

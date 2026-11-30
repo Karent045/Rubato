@@ -221,3 +221,80 @@ def test_marker_becomes_clip_in_analysis(config, tmp_path):
         assert c.origin == "marker" and c.source_start_s < 40 < c.source_end_s
         linked = s.query(Marker).filter(Marker.clip_id.is_not(None)).all()
         assert [m.clip_id for m in linked] == [c.id]
+
+
+# ---------- субтитры по кнопке ----------
+
+def test_subtitles_wanted_modes():
+    from clipfarm.services.studio import subtitles_wanted
+
+    c = Clip()
+    assert subtitles_wanted(c, True, "manual") is False
+    assert subtitles_wanted(c, True, "auto") is True
+    assert subtitles_wanted(c, False, "auto") is False
+    c.subtitles = True
+    assert subtitles_wanted(c, False, "manual") is True
+    c.subtitles = False
+    assert subtitles_wanted(c, True, "auto") is False
+
+
+def test_transcribe_api_groq(tmp_path):
+    import subprocess
+
+    from clipfarm.render.subtitles import transcribe_api
+
+    src = tmp_path / "a.mp4"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=500:duration=3",
+                    "-c:a", "aac", str(src)], check=True)
+    seen = {}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen["auth"] = req.headers["authorization"]
+        seen["body"] = req.content
+        return httpx.Response(200, json={"text": "привет чат", "words": [
+            {"word": " привет", "start": 0.1, "end": 0.5}, {"word": "чат", "start": 0.5, "end": 0.9}]})
+
+    words = transcribe_api(src, api_key="gsk_test", ffmpeg="ffmpeg", http=httpx.Client(transport=httpx.MockTransport(handler)))
+    assert [(w.text, w.start) for w in words] == [("привет", 0.1), ("чат", 0.5)]
+    assert seen["auth"] == "Bearer gsk_test"
+    assert b"whisper-large-v3" in seen["body"] and b'name="timestamp_granularities[]"' in seen["body"]
+    assert b"OggS" in seen["body"]  # звук сжат перед отправкой
+
+
+def test_apply_subtitles_rerenders_with_cloud_words(config, tmp_path, monkeypatch):
+    import subprocess
+
+    import clipfarm.render.subtitles as subs
+    from clipfarm.services.studio import build_spec
+
+    src = tmp_path / "c.mp4"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25:duration=4",
+                    "-f", "lavfi", "-i", "sine=duration=4", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-shortest", str(src)], check=True)
+    calls = []
+    monkeypatch.setattr(subs, "transcribe_api", lambda *a, **k: calls.append(k["model"]) or [subs.Word(0.2, 0.8, "ЭЙС")])
+    secrets = SecretStore()
+    secrets.set("groq_api_key", "gsk_x")
+    app = create_app(config, secrets=secrets, start_workers=False)
+    with TestClient(app) as c:
+        sid = c.post("/api/streamers", json={"login": "subs"}).json()["id"]
+        with app.state.db.session() as s:
+            clip = Clip(streamer_id=sid, title="t", score=50, source_start_s=0, source_end_s=4, source_path=str(src),
+                        file_path=str(src), status=ClipStatus.RENDERED)
+            s.add(clip)
+            s.commit()
+            cid = clip.id
+        # по умолчанию (вручную) — субтитров нет и распознавание не вызывается
+        with app.state.db.session() as s:
+            spec = build_spec(s, s.get(Clip, cid), config.paths, tmp_path, secrets=secrets)
+            assert spec.subs_ass is None and calls == []
+        r = c.post(f"/api/clips/{cid}/subtitles", json={"enabled": True})
+        assert r.status_code == 200, r.text
+        assert r.json()["subtitles"] is True and r.json()["render_status"] == "queued"
+        with app.state.db.session() as s:
+            spec = build_spec(s, s.get(Clip, cid), config.paths, tmp_path, secrets=secrets)
+            s.commit()
+            assert spec.subs_ass is not None and calls == ["whisper-large-v3"]
+            assert s.get(Clip, cid).words[0]["text"] == "ЭЙС"
+            build_spec(s, s.get(Clip, cid), config.paths, tmp_path, secrets=secrets)
+            assert calls == ["whisper-large-v3"]  # распознанное кешируется

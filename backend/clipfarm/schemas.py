@@ -215,6 +215,8 @@ class ClipOut(BaseModel):
     hashtags: list[str]
     status: ClipStatus
     origin: str | None
+    subtitles: bool | None = None
+    has_words: bool = False
     duration_s: float | None
     width: int | None
     height: int | None
@@ -356,6 +358,11 @@ class AppSettings(BaseModel):
     llm_base_url: str | None = Field(default=None, max_length=512)
     whisper_model: Literal["tiny", "base", "small", "medium", "large-v3"] = "small"
     whisper_device: Literal["auto", "cuda", "cpu"] = "auto"
+    # Субтитры: manual — только по кнопке «Применить субтитры»; auto — во всех роликах
+    subtitles_mode: Literal["manual", "auto"] = "manual"
+    # Распознавание: cloud — Whisper Large v3 через Groq (ключ groq_api_key), local — faster-whisper на этом ПК
+    stt_engine: Literal["auto", "cloud", "local"] = "auto"
+    stt_cloud_model: Literal["whisper-large-v3", "whisper-large-v3-turbo"] = "whisper-large-v3"
     rubato_url: str = Field(default="https://my-tg-bot-hblz.onrender.com", max_length=300,
                             pattern=r"^https?://[^\s/]+(:\d+)?/?$")
     telegram_enabled: bool = False

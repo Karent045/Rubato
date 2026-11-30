@@ -18,11 +18,11 @@ from .secrets import SecretStore
 from .services.accounts import AccountService
 from .services.moments import TwitchService
 from .workers.editor import EditorWorker
-from .workers.telegram import TelegramWorker
 from .workers.publisher import PublisherWorker
 from .workers.recorder import RecorderWorker
 from .workers.renderer import RenderWorker
 from .workers.supervisor import Supervisor
+from .workers.telegram import TelegramWorker
 
 log = logging.getLogger("clipfarm")
 
@@ -68,7 +68,7 @@ def create_app(
             db, stale_after_s=config.heartbeat_stale_after, interval_s=config.supervisor_interval
         )
         publisher = PublisherWorker(db, app.state.accounts)
-        renderer = RenderWorker(db, config.paths)
+        renderer = RenderWorker(db, config.paths, secrets=app.state.secrets)
         app.state.renderer = renderer
         rec_kw = {"opener": recorder_opener} if recorder_opener else {}
         recorder = RecorderWorker(db, config.paths, app.state.twitch, **rec_kw)

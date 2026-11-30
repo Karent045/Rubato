@@ -23,6 +23,7 @@ from fastapi import (
     status,
 )
 from fastapi.responses import FileResponse, Response
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -345,6 +346,28 @@ def render_clip(clip_id: int, s: SessionDep):
         raise HTTPException(409, "Ролик сейчас публикуется")
     if c.render_status == "rendering":
         raise HTTPException(409, "Ролик уже монтируется")
+    _queue(c)
+    s.flush()
+    return clip_out(c)
+
+
+class SubtitlesIn(BaseModel):
+    enabled: bool
+
+
+@router.post("/clips/{clip_id}/subtitles")
+def set_subtitles(clip_id: int, body: SubtitlesIn, s: SessionDep):
+    """«Применить субтитры»: распознать речь (один раз, кешируется) и перемонтировать ролик."""
+    c = s.get(Clip, clip_id)
+    if not c:
+        raise HTTPException(404, "Ролик не найден")
+    if any(p.status in ("uploading", "processing") for p in c.publications):
+        raise HTTPException(409, "Ролик сейчас публикуется")
+    if c.render_status == "rendering":
+        raise HTTPException(409, "Ролик уже монтируется — дождитесь окончания")
+    if not Path(c.source_path or c.file_path or "").is_file():
+        raise HTTPException(409, "Исходник ролика удалён — перемонтировать нельзя")
+    c.subtitles = body.enabled
     _queue(c)
     s.flush()
     return clip_out(c)

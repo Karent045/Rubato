@@ -177,6 +177,8 @@ export interface Clip {
   hashtags: string[];
   status: ClipStatus;
   origin: string | null;
+  subtitles: boolean | null;
+  has_words: boolean;
   duration_s: number | null;
   width: number | null;
   height: number | null;
@@ -270,6 +272,9 @@ export interface AppSettings {
   llm_base_url: string | null;
   whisper_model: "tiny" | "base" | "small" | "medium" | "large-v3";
   whisper_device: "auto" | "cuda" | "cpu";
+  subtitles_mode: "manual" | "auto";
+  stt_engine: "auto" | "cloud" | "local";
+  stt_cloud_model: "whisper-large-v3" | "whisper-large-v3-turbo";
   telegram_enabled: boolean;
   telegram_chat_id: string | null;
   rubato_url: string;

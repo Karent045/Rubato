@@ -12,7 +12,16 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..db import utcnow
-from ..models import Clip, ClipStatus, LogEntry, Marker, Publication, PublicationStatus, Recording, Streamer
+from ..models import (
+    Clip,
+    ClipStatus,
+    LogEntry,
+    Marker,
+    Publication,
+    PublicationStatus,
+    Recording,
+    Streamer,
+)
 from ..services import settings_store
 from .deps import get_session
 

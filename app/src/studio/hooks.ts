@@ -51,5 +51,10 @@ export function useRenderActions() {
     render: useMutation({ mutationFn: studioApi.renderClip, onSuccess: inv }),
     cancel: useMutation({ mutationFn: studioApi.cancelRender, onSuccess: inv }),
     renderAll: useMutation({ mutationFn: studioApi.renderAll, onSuccess: inv }),
+    subtitles: useMutation({
+      mutationFn: ({ id, enabled }: { id: number; enabled: boolean }) =>
+        request<unknown>(`/api/clips/${id}/subtitles`, { method: "POST", body: JSON.stringify({ enabled }) }),
+      onSuccess: inv,
+    }),
   };
 }

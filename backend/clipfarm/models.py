@@ -187,6 +187,7 @@ class Clip(Base):
     render_error: Mapped[str | None] = mapped_column(Text)
     render_notes: Mapped[list[str] | None] = mapped_column(JSON, default=list)
     rendered_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    subtitles: Mapped[bool | None] = mapped_column(Boolean)  # «Применить субтитры» для этого ролика
     words: Mapped[list[dict] | None] = mapped_column(JSON)  # кеш распознанной речи [{start,end,text}]
     duration_s: Mapped[float | None] = mapped_column(Float)
     width: Mapped[int | None] = mapped_column(Integer)

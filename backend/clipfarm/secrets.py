@@ -20,6 +20,7 @@ KNOWN_SECRETS: dict[str, str] = {
     "tiktok_client_key": "TikTok Client Key",
     "tiktok_client_secret": "TikTok Client Secret",
     "telegram_bot_token": "Telegram bot token",
+    "groq_api_key": "Groq API key (субтитры)",
 }
 
 # Credential Manager ограничивает blob ~2560 байт (UTF-16 → ~1280 символов).

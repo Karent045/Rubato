@@ -24,8 +24,9 @@ log = logging.getLogger("clipfarm.render")
 
 
 class RenderWorker:
-    def __init__(self, db: Database, paths: Paths, *, interval_s: float = 2.0) -> None:
+    def __init__(self, db: Database, paths: Paths, *, interval_s: float = 2.0, secrets=None) -> None:
         self.db = db
+        self.secrets = secrets
         self.paths = paths
         self.interval_s = interval_s
         self._stop = asyncio.Event()
@@ -90,7 +91,7 @@ class RenderWorker:
                 ff = media.find_tool("ffmpeg", self.paths)
                 if not ff:
                     raise RenderPrepError("Не найден ffmpeg — установите его или положите в папку tools")
-                spec = build_spec(s, clip, self.paths, work)
+                spec = build_spec(s, clip, self.paths, work, secrets=self.secrets)
                 s.commit()
                 src = spec.source
                 out_dir = src.parent

@@ -181,9 +181,32 @@ def save_edit_keys(s: Session, st: Streamer, keys: dict[str, Any]) -> None:
     s.commit()
 
 
+def subtitles_wanted(clip: Clip, streamer_subs: bool, mode: str) -> bool:
+    """manual: только ролики, где нажали «Применить субтитры»; auto: все, кроме выключенных вручную."""
+    if clip.subtitles is not None:
+        return clip.subtitles
+    return mode == "auto" and streamer_subs
+
+
+def run_transcription(src: Path, cfg, language: str, paths: Paths, secrets) -> list[Word] | None:
+    """Облако (Groq Whisper Large v3) → локальный faster-whisper. None — нечем распознавать."""
+    from ..render.subtitles import transcribe_api
+
+    key = secrets.get("groq_api_key") if secrets is not None else None
+    if cfg.stt_engine in ("auto", "cloud") and key:
+        ff = media.find_tool("ffmpeg", paths)
+        if not ff:
+            raise RuntimeError("не найден ffmpeg")
+        return transcribe_api(src, api_key=key, ffmpeg=ff, model=cfg.stt_cloud_model, language=language)
+    if cfg.stt_engine in ("auto", "local") and whisper_available():
+        return transcribe(src, model=cfg.whisper_model, device=cfg.whisper_device, language=language,
+                          models_dir=paths.root / "models")
+    return None
+
+
 def build_spec(
     s: Session, clip: Clip, paths: Paths, work: Path, *, edit_override: dict | None = None,
-    style_override: dict | None = None, allow_transcribe: bool = True,
+    style_override: dict | None = None, allow_transcribe: bool = True, secrets=None,
 ) -> RenderSpec:
     st = clip.streamer
     es = EditSettings.model_validate({**(st.edit_settings or {}), **(edit_override or {})})
@@ -229,27 +252,28 @@ def build_spec(
             notes.append("Выбранный баннер не найден")
 
     # субтитры
-    words = clip.words
-    if style.subs.enabled and es.subtitles:
-        if words is None and allow_transcribe:
-            if whisper_available():
-                cfg = settings_store.load_settings(s)
-                try:
-                    ws = transcribe(src, model=cfg.whisper_model, device=cfg.whisper_device, language=es.language,
-                                    models_dir=paths.root / "models")
-                    clip.words = words = [{"start": w.start, "end": w.end, "text": w.text} for w in ws]
-                    s.flush()
-                except Exception as e:  # модель не скачалась, нет звука и т.п.
-                    notes.append(f"Субтитры пропущены: {e}")
+    cfg = settings_store.load_settings(s)
+    want_subs = style.subs.enabled and subtitles_wanted(clip, es.subtitles, cfg.subtitles_mode)
+    words = clip.words if want_subs else None
+    if want_subs and words is None and allow_transcribe:
+        try:
+            ws = run_transcription(src, cfg, es.language, paths, secrets)
+            if ws is None:
+                notes.append("Субтитры пропущены: добавьте ключ Groq (Настройки → Распознавание речи)")
             else:
-                notes.append("Субтитры пропущены: установите распознавание речи (pip install faster-whisper)")
+                clip.words = words = [{"start": w.start, "end": w.end, "text": w.text} for w in ws]
+                s.flush()
+                if not ws:
+                    notes.append("В ролике не распознано речи — субтитров нет")
+        except Exception as e:  # нет звука, сеть, лимит и т.п.
+            notes.append(f"Субтитры пропущены: {e}")
     tf = fontlib.resolve(style.title.font, paths.root)
     spec = RenderSpec(
         source=src, src_w=p.width, src_h=p.height, duration=p.duration_s, has_audio=p.has_audio,
         layout=layout, style=style, title=clip.title, title_mode=es.title_mode, title_font=tf.path,
         cam_rect=cam, cam_height_pct=es.cam_height_pct, banner=banner, quality=es.quality, notes=notes,
     )
-    if words and style.subs.enabled and es.subtitles:
+    if words and want_subs:
         write_subs(spec, [Word(w["start"], w["end"], w["text"]) for w in words], paths, work)
     return spec
 
