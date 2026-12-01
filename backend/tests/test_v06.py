@@ -368,3 +368,91 @@ def test_video_download_has_filename(client, config):
     cd = r.headers["content-disposition"]
     assert cd.startswith("attachment") and "%D0%9A%D0%BB%D0%B0%D1%82%D1%87" in cd  # «Клатч», UTF-8
     assert "content-disposition" not in client.get(f"/api/clips/{cid}/video").headers
+
+
+def _quiet_ts(tmp_path, dur=120):
+    import subprocess
+
+    src = tmp_path / "quiet.ts"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=size=640x360:rate=25:duration={dur}",
+                    "-f", "lavfi", "-i", f"sine=duration={dur}", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-f", "mpegts", str(src)], check=True)
+    return src
+
+
+def test_speech_scan_finds_funny_moment_without_chat(config, tmp_path):
+    """Чата нет, звук ровный — ИИ находит смешное по расшифровке, слова сразу готовы для субтитров."""
+    from clipfarm.models import Recording, RecordingStatus
+    from clipfarm.moments.speech import PICK_SYSTEM, Transcript
+    from clipfarm.render.subtitles import Word
+    from clipfarm.services.moments import analyze_recording
+
+    src = _quiet_ts(tmp_path)
+    words = [Word(50 + i * 0.5, 50.4 + i * 0.5, t) for i, t in enumerate(
+        ["я", "поставил", "всё", "на", "красное", "и", "проиграл", "ахахаха", "капец"])]
+    tr = Transcript(words=words, segments=[(50, 55, "я поставил всё на красное и проиграл ахахаха капец")])
+    seen = {}
+
+    class FakeLLM:
+        def complete_json(self, system, user, max_tokens=0):
+            if system == PICK_SYSTEM:
+                seen["pick"] = user
+                return {"moments": [{"start": 45, "end": 70, "score": 88, "category": "laugh",
+                                     "title": "Строго поставил всё на красное", "why": "смешно"}]}
+            return {"items": []}
+
+    app = create_app(config, start_workers=False)
+    with app.state.db.session() as s:
+        st = Streamer(login="sp", display_name="StRoGo", edit_settings={"auto_render": False, "guarantee_clip": False})
+        s.add(st)
+        s.flush()
+        rec = Recording(streamer_id=st.id, started_at=utcnow() - timedelta(minutes=5), status=RecordingStatus.DONE,
+                        kind="live", file_path=str(src), duration_s=120)
+        s.add(rec)
+        s.commit()
+        clips = analyze_recording(s, rec, config.paths, twitch=None, llm=FakeLLM(), scan=lambda p: tr)
+        assert "[50-55] я поставил всё на красное" in seen["pick"]
+        assert len(clips) == 1
+        c = clips[0]
+        assert c.title == "Строго поставил всё на красное"
+        assert c.source_start_s == 45 and 24 <= c.duration_s <= 26
+        assert c.words[0] == {"start": 5.0, "end": 5.4, "text": "я"}  # время относительно начала ролика
+
+
+def test_laughter_in_speech_raises_score():
+    from clipfarm.moments.speech import Transcript, speech_series
+    from clipfarm.render.subtitles import Word
+
+    tr = Transcript(words=[Word(30, 31, "ахахах"), Word(31, 32, "хаха"), Word(70, 71, "бля")])
+    sp = speech_series(tr, 100)
+    base, _ = score_series(_chat(100), [-30.0] * 100, [], 100)
+    with_speech, parts = score_series(_chat(100), [-30.0] * 100, [], 100, sp)
+    assert with_speech[31] > base[31] + 30 and with_speech[70] > base[70] + 10
+    assert with_speech[5] == base[5]
+
+
+def test_quiet_part_still_gives_one_clip(config, tmp_path):
+    from clipfarm.models import Recording, RecordingStatus
+    from clipfarm.services.moments import analyze_recording
+
+    src = _quiet_ts(tmp_path, 90)
+    app = create_app(config, start_workers=False)
+    with app.state.db.session() as s:
+        st = Streamer(login="qq", display_name="Q", edit_settings={"auto_render": False})
+        s.add(st)
+        s.flush()
+        rec = Recording(streamer_id=st.id, started_at=utcnow() - timedelta(minutes=5), status=RecordingStatus.DONE,
+                        kind="live", file_path=str(src), duration_s=90)
+        s.add(rec)
+        s.commit()
+        # ровный тон без пиков: оценка ~0 → гарантия не берёт откровенную пустоту
+        assert analyze_recording(s, rec, config.paths, twitch=None, llm=None) == []
+
+
+def test_old_per_stream_limit_migrated():
+    from clipfarm.schemas import EditSettings
+
+    old = EditSettings.model_validate({"max_clips_per_stream": 8, "min_score": 60})
+    assert old.max_clips_per_stream == 200 and old.min_score == 45 and old.clips_per_hour == 8
+    custom = EditSettings.model_validate({"max_clips_per_stream": 8, "clips_per_hour": 3})
+    assert custom.max_clips_per_stream == 8

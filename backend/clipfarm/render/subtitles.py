@@ -62,7 +62,7 @@ GROQ_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
 
 
 def transcribe_api(audio_path: Path, *, api_key: str, ffmpeg: str, model: str = "whisper-large-v3",
-                   language: str | None = "ru", url: str = GROQ_URL, http=None) -> list[Word]:
+                   language: str | None = "ru", url: str = GROQ_URL, http=None, segments_out: list | None = None) -> list[Word]:
     """Whisper Large v3 в облаке (Groq, OpenAI-совместимый API) — лучшая точность без нагрузки на сервер.
 
     Звук сжимается в моно 16 кГц Opus (~0.25 МБ/мин), чтобы уложиться в лимит размера файла."""
@@ -78,7 +78,8 @@ def transcribe_api(audio_path: Path, *, api_key: str, ffmpeg: str, model: str = 
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         if r.returncode != 0 or not a.is_file():
             raise RuntimeError("не удалось извлечь звук: " + r.stderr.decode(errors="replace")[-200:])
-        data = {"model": model, "response_format": "verbose_json", "timestamp_granularities[]": "word",
+        data = {"model": model, "response_format": "verbose_json",
+                "timestamp_granularities[]": ["word", "segment"] if segments_out is not None else "word",
                 "temperature": "0"}
         if language:
             data["language"] = language
@@ -96,8 +97,14 @@ def transcribe_api(audio_path: Path, *, api_key: str, ffmpeg: str, model: str = 
         raise RuntimeError("исчерпан бесплатный лимит Groq — попробуйте позже")
     if resp.status_code >= 400:
         raise RuntimeError(f"сервис распознавания: HTTP {resp.status_code} {resp.text[:200]}")
+    body = resp.json()
+    if segments_out is not None:
+        for sg in body.get("segments") or []:
+            t = str(sg.get("text", "")).strip()
+            if t:
+                segments_out.append((float(sg["start"]), float(sg["end"]), t))
     out: list[Word] = []
-    for w in resp.json().get("words") or []:
+    for w in body.get("words") or []:
         t = str(w.get("word", "")).strip()
         if t:
             out.append(Word(float(w["start"]), float(w["end"]), t))

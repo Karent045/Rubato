@@ -51,14 +51,28 @@ class EditSettings(BaseModel):
     banner_y_pct: int | None = Field(default=None, ge=5, le=95)
     banner_anim: Literal["slide", "pop", "fade", "none"] = "slide"
     banner_radius: int = Field(default=28, ge=0, le=120)
-    min_score: int = Field(default=60, ge=0, le=100)
+    min_score: int = Field(default=45, ge=0, le=100)
+    # Сколько роликов брать за час эфира (лучшие по оценке); раньше был только лимит на весь стрим
+    clips_per_hour: int = Field(default=8, ge=1, le=60)
+    # В тихой части без явных пиков всё равно брать лучший момент
+    guarantee_clip: bool = True
     # !clip / !клип в чате: сколько зрителей за 30 с должны написать команду, чтобы появился ролик (0 — выкл.)
     chat_clip_min: int = Field(default=2, ge=0, le=50)
-    max_clips_per_stream: int = Field(default=8, ge=1, le=100)
+    max_clips_per_stream: int = Field(default=200, ge=1, le=500)
     clip_min_s: int = Field(default=15, ge=5, le=180)
     clip_max_s: int = Field(default=60, ge=10, le=180)
     language: str = Field(default="ru", min_length=2, max_length=8)
     subtitles: bool = True
+
+    @model_validator(mode="before")
+    @classmethod
+    def _migrate(cls, v):
+        # v0.6 и раньше: лимит 8 роликов на весь стрим молча останавливал нарезку длинных эфиров
+        if isinstance(v, dict) and "clips_per_hour" not in v and v.get("max_clips_per_stream") in (8, None):
+            v = {**v, "max_clips_per_stream": 200}
+            if v.get("min_score") == 60:
+                v["min_score"] = 45
+        return v
 
     @model_validator(mode="after")
     def _check_range(self) -> EditSettings:
@@ -365,6 +379,8 @@ class AppSettings(BaseModel):
     stt_cloud_model: Literal["whisper-large-v3", "whisper-large-v3-turbo"] = "whisper-large-v3"
     # Умные заголовки: LLM слышит, что сказал стример (речь распознаётся в облаке, субтитры при этом не включаются)
     titles_use_speech: bool = True
+    # Искать моменты по речи: вся запись расшифровывается (Groq Whisper Turbo), ИИ выбирает смешное
+    speech_scan: bool = True
     rubato_url: str = Field(default="https://my-tg-bot-hblz.onrender.com", max_length=300,
                             pattern=r"^https?://[^\s/]+(:\d+)?/?$")
     telegram_enabled: bool = False

@@ -201,8 +201,11 @@ function Body({ o, onDeleted, onStudio, onTimeline }: { o: StreamerOverview; onD
           <Row label="!clip в чате" hint="Сколько разных зрителей за 30 с должны написать !clip или !клип, чтобы появился ролик. 0 — выключено.">
             <NumberInput value={es.chat_clip_min} min={0} max={50} onCommit={(v) => patchEdit({ chat_clip_min: v })} />
           </Row>
-          <Row label="Роликов на стрим, макс." hint="Лимит роликов из одного стрима; берутся лучшие по оценке.">
-            <NumberInput value={es.max_clips_per_stream} min={1} max={100} onCommit={(v) => patchEdit({ max_clips_per_stream: v })} />
+          <Row label="Роликов в час эфира" hint="Из каждого часа берутся лучшие моменты, сколько указано. Длинные стримы режутся целиком, а не только начало.">
+            <NumberInput value={es.clips_per_hour} min={1} max={60} onCommit={(v) => patchEdit({ clips_per_hour: v })} />
+          </Row>
+          <Row label="Не оставлять пустых кусков" hint="Если в 10-минутном куске нет явных пиков, всё равно взять лучший момент (если он хоть чем-то выделяется).">
+            <Toggle checked={es.guarantee_clip} onChange={(v) => patchEdit({ guarantee_clip: v })} label="Не оставлять пустых кусков" />
           </Row>
           <Row label="Язык" hint="Язык распознавания речи и генерируемых заголовков.">
             <select className={selectCls} value={es.language} onChange={(e) => patchEdit({ language: e.target.value })}>

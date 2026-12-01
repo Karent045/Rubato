@@ -72,7 +72,8 @@ def clamp01(x: float) -> float:
     return 0.0 if x < 0 else 1.0 if x > 1 else x
 
 
-def score_series(chat: ChatSeries, audio_db: list[float], clips: list[ClipMark], n: int) -> tuple[list[float], dict]:
+def score_series(chat: ChatSeries, audio_db: list[float], clips: list[ClipMark], n: int,
+                 speech: dict[str, list[float]] | None = None) -> tuple[list[float], dict]:
     # --- чат: сообщений за 5 с, сдвинуто на задержку реакции ---
     rate5 = _smooth(chat.rate[:n] + [0.0] * max(0, n - len(chat.rate)), 2)
     rate5 = [x * 5 for x in rate5]
@@ -106,10 +107,15 @@ def score_series(chat: ChatSeries, audio_db: list[float], clips: list[ClipMark],
             s += 0.5 * clamp01(chat_z[i] / 4.0) + 0.3 * clamp01(react_ratio[i] / 0.6)
         else:  # без чата больше доверяем звуку
             s += 0.45 * clamp01(audio_z[i] / 3.0)
+        if speech:  # смех и бурные реакции в речи стримера
+            s += 0.6 * clamp01(speech["laugh"][i] / 1.5) + 0.3 * clamp01(speech["wow"][i] / 2.0)
         raw.append(s)
     # насыщающая шкала: сильные моменты различимы между собой, а не все «100»
     score = [round(100 * (1 - math.exp(-1.5 * x)), 1) for x in _smooth(raw, 2)]
-    return score, {"chat_z": chat_z, "audio_z": audio_z, "react": react_ratio, "bump": bump, "has_chat": has_chat}
+    parts = {"chat_z": chat_z, "audio_z": audio_z, "react": react_ratio, "bump": bump, "has_chat": has_chat}
+    if speech:
+        parts["laugh"], parts["wow"] = speech["laugh"], speech["wow"]
+    return score, parts
 
 
 @dataclass
@@ -120,6 +126,12 @@ class ForcedMark:
     source: str
     count: int = 1
     ids: list[int] = field(default_factory=list)
+    # ИИ по расшифровке речи сразу знает границы, оценку и заголовок
+    start: float | None = None
+    end: float | None = None
+    score: float | None = None
+    category: str | None = None
+    title: str | None = None
 
 
 def chat_clip_marks(chat: ChatSeries, min_count: int, window: float = 30) -> list[ForcedMark]:
@@ -144,7 +156,7 @@ def chat_clip_marks(chat: ChatSeries, min_count: int, window: float = 30) -> lis
 
 def pick_moments(score: list[float], parts: dict, audio_db: list[float], chat: ChatSeries, clips: list[ClipMark], *,
                  min_score: float, max_count: int, min_len: int, max_len: int,
-                 forced: list[ForcedMark] | None = None) -> list[Moment]:
+                 forced: list[ForcedMark] | None = None, guarantee: bool = False) -> list[Moment]:
     n = len(score)
     taken: list[tuple[float, float]] = []
     out: list[Moment] = []
@@ -156,68 +168,90 @@ def pick_moments(score: list[float], parts: dict, audio_db: list[float], chat: C
             ex.signals["markers"] = ex.signals.get("markers", 1) + 1
             ex.signals.setdefault("marker_ids", []).extend(fm.ids)
             continue
-        want = max(min_len, min(max_len, 33))
-        end = min(float(n), fm.t + 8)
-        start = max(0.0, end - want)
-        start = _snap_quiet(a0, start, 2)
-        if end - start < min(min_len, n):
-            end = min(float(n), start + min_len)
+        if fm.start is not None and fm.end is not None:  # границы от ИИ: подравниваем под нужную длину
+            start, end = max(0.0, fm.start), min(float(n), fm.end)
+            if end - start > max_len:
+                mid = (start + end) / 2
+                start, end = max(0.0, mid - max_len / 2), min(float(n), mid + max_len / 2)
+            if end - start < min_len:
+                pad = (min_len - (end - start)) / 2
+                start, end = max(0.0, start - pad), min(float(n), end + pad)
+        else:
+            want = max(min_len, min(max_len, 33))
+            end = min(float(n), fm.t + 8)
+            start = max(0.0, end - want)
+            start = _snap_quiet(a0, start, 2)
+            if end - start < min(min_len, n):
+                end = min(float(n), start + min_len)
         if any(not (end <= s or start >= e) for s, e in taken):
             continue
         taken.append((start, end))
         seg = score[int(start):int(end) + 1] or [0]
+        if fm.start is not None:
+            out.append(Moment(start=round(start, 1), end=round(end, 1), peak=fm.t, score=round(fm.score or max(seg), 1),
+                              category=fm.category or "story", clip_title=None,
+                              signals={"speech_pick": True, "title": fm.title or "", "marker_ids": fm.ids}))
+            continue
         out.append(Moment(start=round(start, 1), end=round(end, 1), peak=fm.t, score=round(max(max(seg), 70), 1),
                           category="marker", signals={"marker": fm.source, "markers": fm.count, "marker_ids": fm.ids}))
     nforced = len(out)  # отметки не съедают лимит роликов за стрим
     order = sorted(range(n), key=lambda i: score[i], reverse=True)
     a = audio_db + [-90.0] * max(0, n - len(audio_db))
-    for p in order:
-        if score[p] < min_score or len(out) - nforced >= max_count:
-            break
-        if any(s - 5 <= p <= e + 5 for s, e in taken):
-            continue
-        half = score[p] * 0.5
-        lo = p
-        while lo > 0 and score[lo - 1] >= half and p - lo < max_len:
-            lo -= 1
-        hi = p
-        while hi < n - 1 and score[hi + 1] >= half and hi - p < max_len:
-            hi += 1
-        start, end = lo - 10, hi + 4  # завязка до пика и реакция после
-        if end - start < min_len:
-            pad = (min_len - (end - start)) / 2
-            start, end = start - pad, end + pad
-        if end - start > max_len:
-            start, end = p - max_len * 0.65, p + max_len * 0.35
-        start, end = max(0.0, start), min(float(n), end)
-        if end - start < min(min_len, n):
-            continue
-        start = _snap_quiet(a, start, 2)  # режем на «вдохе», а не посреди слова
-        end = _snap_quiet(a, end, 2)
-        if end - start < min_len:  # подгонка к паузам не должна делать ролик короче минимума
-            end = min(float(n), start + min_len)
-            start = max(0.0, end - min_len)
-        if any(not (end <= s or start >= e) for s, e in taken):
-            continue
-        taken.append((start, end))
+    def scan(thr: float, limit: int) -> None:
+        for p in order:
+            if score[p] < thr or len(out) - nforced >= limit:
+                break
+            if any(s - 5 <= p <= e + 5 for s, e in taken):
+                continue
+            half = score[p] * 0.5
+            lo = p
+            while lo > 0 and score[lo - 1] >= half and p - lo < max_len:
+                lo -= 1
+            hi = p
+            while hi < n - 1 and score[hi + 1] >= half and hi - p < max_len:
+                hi += 1
+            start, end = lo - 10, hi + 4  # завязка до пика и реакция после
+            if end - start < min_len:
+                pad = (min_len - (end - start)) / 2
+                start, end = start - pad, end + pad
+            if end - start > max_len:
+                start, end = p - max_len * 0.65, p + max_len * 0.35
+            start, end = max(0.0, start), min(float(n), end)
+            if end - start < min(min_len, n):
+                continue
+            start = _snap_quiet(a, start, 2)  # режем на «вдохе», а не посреди слова
+            end = _snap_quiet(a, end, 2)
+            if end - start < min_len:  # подгонка к паузам не должна делать ролик короче минимума
+                end = min(float(n), start + min_len)
+                start = max(0.0, end - min_len)
+            if any(not (end <= s or start >= e) for s, e in taken):
+                continue
+            taken.append((start, end))
 
-        cats = Counter()
-        for k in ("laugh", "hype", "shock"):
-            cats[k] = sum(chat.react[k][int(start):int(end) + CHAT_LAG + 1]) if chat.react[k] else 0
-        cat = cats.most_common(1)[0][0] if cats and cats.most_common(1)[0][1] > 0 else None
-        near = [c for c in clips if start - 5 <= c.t <= end + 15]
-        best_clip = max(near, key=lambda c: c.views) if near else None
-        out.append(Moment(
-            start=round(start, 1), end=round(end, 1), peak=float(p), score=round(score[p], 1), category=cat,
-            clip_title=best_clip.title if best_clip else None,
-            signals={
-                "chat_z": round(max(parts["chat_z"][int(start):int(end) + 1] or [0]), 2),
-                "audio_z": round(max(parts["audio_z"][int(start):int(end) + 1] or [0]), 2),
-                "reactions": dict(cats),
-                "viewer_clips": len(near),
-                "clip_views": sum(c.views for c in near),
-            },
-        ))
+            cats = Counter()
+            for k in ("laugh", "hype", "shock"):
+                cats[k] = sum(chat.react[k][int(start):int(end) + CHAT_LAG + 1]) if chat.react[k] else 0
+            cat = cats.most_common(1)[0][0] if cats and cats.most_common(1)[0][1] > 0 else None
+            if parts.get("laugh") and max(parts["laugh"][int(start):int(end) + 1] or [0]) >= 0.8:
+                cat = "laugh"  # стример смеялся
+            near = [c for c in clips if start - 5 <= c.t <= end + 15]
+            best_clip = max(near, key=lambda c: c.views) if near else None
+            out.append(Moment(
+                start=round(start, 1), end=round(end, 1), peak=float(p), score=round(score[p], 1), category=cat,
+                clip_title=best_clip.title if best_clip else None,
+                signals={
+                    "chat_z": round(max(parts["chat_z"][int(start):int(end) + 1] or [0]), 2),
+                    "audio_z": round(max(parts["audio_z"][int(start):int(end) + 1] or [0]), 2),
+                    "reactions": dict(cats),
+                    "viewer_clips": len(near),
+                    "clip_views": sum(c.views for c in near),
+                },
+            ))
+
+    scan(min_score, max_count)
+    # Тихий кусок без явных пиков: всё равно берём лучший момент, если он хоть чем-то выделяется
+    if guarantee and len(out) == nforced and max_count > 0 and n >= min_len:
+        scan(max(28.0, min_score * 0.55), 1)
     return sorted(out, key=lambda m: m.start)
 
 

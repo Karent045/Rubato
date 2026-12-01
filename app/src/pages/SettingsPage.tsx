@@ -141,6 +141,12 @@ function SettingsForm({ initial }: { initial: AppSettingsOut }) {
             </Field>
             {secret("groq_api_key")}
             <ToggleRow
+              label="Искать моменты по речи"
+              hint="Вся запись расшифровывается (Whisper Turbo), смех и бурные реакции в речи поднимают оценку, а ИИ читает текст и выбирает смешные моменты — даже если чат молчит. Бесплатный лимит Groq ≈ 8 часов звука в сутки."
+              checked={f.speech_scan}
+              onChange={(v) => set("speech_scan", v)}
+            />
+            <ToggleRow
               label="Заголовки слышат стримера"
               hint="Речь каждого нового ролика распознаётся в облаке, и ИИ пишет заголовок по тому, что реально сказано. Субтитры от этого не включаются, но потом применяются мгновенно."
               checked={f.titles_use_speech}

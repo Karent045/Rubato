@@ -49,6 +49,8 @@ export interface EditSettings {
   banner_radius: number;
   min_score: number;
   chat_clip_min: number;
+  clips_per_hour: number;
+  guarantee_clip: boolean;
   max_clips_per_stream: number;
   clip_min_s: number;
   clip_max_s: number;
@@ -276,6 +278,7 @@ export interface AppSettings {
   stt_engine: "auto" | "cloud" | "local";
   stt_cloud_model: "whisper-large-v3" | "whisper-large-v3-turbo";
   titles_use_speech: boolean;
+  speech_scan: boolean;
   telegram_enabled: boolean;
   telegram_chat_id: string | null;
   rubato_url: string;

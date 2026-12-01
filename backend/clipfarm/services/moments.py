@@ -27,6 +27,7 @@ from ..moments.detect import (
     score_series,
 )
 from ..moments.signals import audio_rms, chat_series, per_second
+from ..moments.speech import Transcript, llm_pick, speech_series
 from ..schemas import EditSettings
 from ..secrets import SecretStore
 from ..twitch.helix import HelixClient, TwitchError
@@ -81,6 +82,26 @@ def make_speech(s: Session, secrets: SecretStore, paths: Paths, rec: Recording):
     return run
 
 
+def make_scan(s: Session, secrets: SecretStore, paths: Paths, rec: Recording):
+    """Полная расшифровка части записи (Groq Whisper Turbo: быстро, бесплатно до ~8 ч звука в сутки)."""
+    cfg = settings_store.load_settings(s)
+    key = secrets.get("groq_api_key")
+    ff = media.find_tool("ffmpeg", paths)
+    if not (cfg.speech_scan and key and ff and cfg.stt_engine != "local"):
+        return None
+    lang = EditSettings.model_validate(rec.streamer.edit_settings or {}).language
+
+    def run(path: Path) -> Transcript:
+        from ..render.subtitles import transcribe_api
+
+        segs: list = []
+        words = transcribe_api(path, api_key=key, ffmpeg=ff, model="whisper-large-v3-turbo", language=lang,
+                               segments_out=segs)
+        return Transcript(words=words, segments=segs)
+
+    return run
+
+
 def stream_segments(s: Session, rec: Recording) -> list[Recording]:
     if not rec.stream_id:
         return [rec]
@@ -119,7 +140,7 @@ def _downsample(xs: list[float], how=max) -> list[float]:
 
 def analyze_recording(
     s: Session, rec: Recording, paths: Paths, *, twitch: TwitchService | None, llm: LLM | None,
-    create_clips: bool = True, speech=None,
+    create_clips: bool = True, speech=None, scan=None,
 ) -> list[Clip]:
     """speech(path) -> list[Word]: распознать речь ролика (для умных заголовков); None — без речи."""
     st: Streamer = rec.streamer
@@ -153,7 +174,15 @@ def analyze_recording(
         except TwitchError as e:
             log.warning("Клипы Twitch недоступны: %s", e, extra={"streamer_id": st.id})
 
-    score, parts = score_series(chat, audio, marks, n)
+    # Речь: полная расшифровка части → смех/реакции в словах + ИИ выбирает смешные моменты
+    tr: Transcript | None = None
+    if scan and create_clips:
+        try:
+            tr = scan(src)
+            log.info("Речь распознана: %d слов", len(tr.words), extra={"streamer_id": st.id})
+        except Exception as e:
+            log.warning("Речь не распознана, ищу по чату и звуку: %s", e, extra={"streamer_id": st.id})
+    score, parts = score_series(chat, audio, marks, n, speech_series(tr, n) if tr and tr.words else None)
 
     # «Клип сейчас!»: кнопка/Telegram + !clip в чате
     forced: list[ForcedMark] = []
@@ -168,9 +197,28 @@ def analyze_recording(
     if rec.stream_id:
         already = s.scalar(select(func.count(Clip.id)).where(Clip.streamer_id == st.id, Clip.stream_id == rec.stream_id,
                                                              Clip.origin == "auto")) or 0
-    budget = max(0, es.max_clips_per_stream - already)
+    per_part = max(1, round(es.clips_per_hour * dur / 3600 + 0.49))
+    budget = max(0, min(per_part, es.max_clips_per_stream - already))
+    if tr and tr.segments and llm and budget:
+        peaks = sorted(range(n), key=lambda i: score[i], reverse=True)
+        top: list[int] = []
+        for i in peaks:
+            if score[i] < 30 or len(top) >= 8:
+                break
+            if all(abs(i - j) > 20 for j in top):
+                top.append(i)
+        try:
+            for pk in llm_pick(llm, tr, streamer=st.display_name, title=rec.stream_title or "", game=rec.game or "",
+                               peaks=sorted(top), max_items=budget, min_len=es.clip_min_s, max_len=es.clip_max_s, n=n):
+                if pk["score"] >= es.min_score:
+                    forced.append(ForcedMark(t=(pk["start"] + pk["end"]) / 2, source="speech", start=pk["start"],
+                                             end=pk["end"], score=pk["score"], category=pk["category"], title=pk["title"]))
+        except Exception as e:
+            log.warning("ИИ не разобрал расшифровку: %s", e, extra={"streamer_id": st.id})
+        budget = max(0, budget - sum(1 for f in forced if f.source == "speech"))
     moments = pick_moments(score, parts, audio, chat, marks, min_score=es.min_score, max_count=budget,
-                           min_len=es.clip_min_s, max_len=es.clip_max_s, forced=forced) if create_clips else []
+                           min_len=es.clip_min_s, max_len=es.clip_max_s, forced=forced,
+                           guarantee=es.guarantee_clip) if create_clips else []
 
     offset = stream_offset(s, rec)
     created: list[Clip] = []
@@ -219,10 +267,18 @@ def analyze_recording(
             s.commit()
 
     # Заголовки: LLM видит чат вокруг момента и (если есть ключ Groq) расшифровку речи стримера.
+    if made and tr and tr.words:  # слова уже есть — субтитры и заголовки без повторного распознавания
+        for _, clip in made:
+            a = clip.source_start_s - offset
+            ws = tr.words_between(a, a + (clip.duration_s or 0))
+            clip.words = [{"start": round(w.start - a, 2), "end": round(w.end - a, 2), "text": w.text} for w in ws]
     if made and llm:
         s.commit()  # сетевые запросы (распознавание, LLM) — без открытой транзакции записи
         speech_text: dict[int, str] = {}
-        if speech:
+        for i, (_, clip) in enumerate(made):
+            if clip.words:
+                speech_text[i] = " ".join(w["text"] for w in clip.words)[:1200]
+        if speech and not tr:
             for i, (_, clip) in enumerate(made):
                 try:
                     ws = speech(Path(clip.source_path))
@@ -231,8 +287,10 @@ def analyze_recording(
                 except Exception as e:
                     log.warning("Речь для заголовка не распознана: %s", e, extra={"streamer_id": st.id})
         titles = _titles([m for m, _ in made], chat, llm, st, rec, es, speech_text)
-        for i, (_, clip) in enumerate(made):
+        for i, (m, clip) in enumerate(made):
             t = titles.get(i)
+            if m.signals.get("title"):  # ИИ уже придумал заголовок, когда выбирал момент по речи
+                t = {**(t or {}), "title": m.signals["title"]}
             if t:
                 clip.title = t["title"]
                 clip.description = t.get("description", "")

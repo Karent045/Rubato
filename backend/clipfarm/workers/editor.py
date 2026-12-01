@@ -17,7 +17,7 @@ from ..db import Database, utcnow
 from ..models import Recording, RecordingStatus, Streamer, Task, TaskKind, TaskStatus
 from ..secrets import SecretStore
 from ..services import locks
-from ..services.moments import TwitchService, analyze_recording, make_llm, make_speech
+from ..services.moments import TwitchService, analyze_recording, make_llm, make_scan, make_speech
 
 log = logging.getLogger("clipfarm.editor")
 OWNER = "editor"
@@ -85,7 +85,8 @@ class EditorWorker:
                 rec = s.get(Recording, rec_id)
                 llm = make_llm(s, self.secrets, http=self.llm_http)
                 clips = analyze_recording(s, rec, self.paths, twitch=self.twitch, llm=llm,
-                                          speech=make_speech(s, self.secrets, self.paths, rec) if llm else None)
+                                          speech=make_speech(s, self.secrets, self.paths, rec) if llm else None,
+                                          scan=make_scan(s, self.secrets, self.paths, rec))
                 s.commit()
                 if task:
                     locks.release(s, task.id, OWNER)
