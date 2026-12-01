@@ -18,7 +18,7 @@ from ..render.pipeline import BannerSpec, RenderSpec, banner_box, copy_font
 from ..render.styles import BUILTIN_STYLES, Style, builtin
 from ..render.subtitles import Word, build_ass, transcribe, whisper_available
 from ..render.text import hex_rgb, render_sub_preview, render_title
-from ..render.webcam import detect_webcam, face_in_rect
+from ..render.webcam import detect_webcam, face_in_rect, region_is_calm
 from ..schemas import EditSettings
 from . import media, settings_store
 
@@ -174,7 +174,11 @@ def ensure_webcam(s: Session, st: Streamer, es: EditSettings, src: Path, duratio
     rect = detect_webcam(ff, src, duration)
     if rect:
         save_edit_keys(s, st, {"webcam_auto": rect, "webcam_auto_v": WEBCAM_DETECTOR_VERSION})
-    return rect
+        return rect
+    # лица не видно (отошёл, смотрит вниз), но вебка на прежнем месте — оставляем её
+    if es.webcam_auto and fresh and region_is_calm(ff, src, duration, es.webcam_auto.model_dump()):
+        return es.webcam_auto.model_dump()
+    return None
 
 
 def save_edit_keys(s: Session, st: Streamer, keys: dict[str, Any]) -> None:

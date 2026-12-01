@@ -61,3 +61,36 @@ def test_faces_from_different_places_are_not_mixed():
     tracks = sorted(track_faces(per), key=lambda t: -len(t.boxes))
     assert len(tracks) == 2 and len(tracks[0].boxes) == 10 and len(tracks[1].boxes) == 5
     assert tracks[0].box == streamer
+
+
+def test_big_room_cam_with_small_face():
+    cam = (560, 120, 950, 400)  # вебка на пол-экрана, видна вся комната
+    std, gx, gy = motion_maps(_frames(cam=cam, seed=3))
+    face = (735.0, 200.0, 26.0, 32.0)
+    res = find_overlay(std, gx, gy, face)
+    assert res is not None
+    rect, real = res
+    assert real >= 3
+    for got, want in zip(rect, cam):
+        assert abs(got - want) <= 12, (rect, cam)  # узкая полоска игры у края кадра может «прилипнуть»
+    assert _plausible(rect, face, W, H)
+
+
+def test_cam_next_to_static_banner_still_found():
+    frames = _frames(seed=5)
+    for f in frames:  # неподвижный баннер спонсора вплотную слева от вебки
+        f[300:445, 560:688] = 200
+    std, gx, gy = motion_maps(frames)
+    res = find_overlay(std, gx, gy, (785.0, 320.0, 55.0, 65.0))
+    assert res is not None
+    (x0, y0, x1, y1), _ = res
+    assert abs(x1 - CAM[2]) <= 6 and abs(y0 - CAM[1]) <= 6 and x0 <= CAM[0] + 6  # баннер может прилипнуть — не страшно
+
+
+def test_calm_region_recognized_without_face():
+    from clipfarm.render.webcam import calm_inside
+
+    std, _, _ = motion_maps(_frames(seed=9))
+    cam = {"x": CAM[0] / W, "y": CAM[1] / H, "w": (CAM[2] - CAM[0]) / W, "h": (CAM[3] - CAM[1]) / H}
+    assert calm_inside(std, cam)
+    assert not calm_inside(std, {"x": 0.05, "y": 0.1, "w": 0.3, "h": 0.3})  # кусок игры

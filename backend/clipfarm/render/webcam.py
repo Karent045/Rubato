@@ -56,7 +56,7 @@ class FaceTrack:
         return x + w / 2, y + h / 2
 
 
-def detect_faces(frames, score: float = 0.72) -> list[list[tuple[float, float, float, float]]]:
+def detect_faces(frames, score: float = 0.6) -> list[list[tuple[float, float, float, float]]]:
     import cv2
 
     H, W = frames[0].shape[:2]
@@ -149,7 +149,7 @@ def find_overlay(std, gx, gy, face: tuple[float, float, float, float]) -> tuple[
     thr = max(5.0, live * 0.45)
     if live < 6:  # почти весь кадр неподвижен (Just Chatting, меню) — по движению не определить
         return None
-    reach_x, reach_y = int(fw * 5), int(fh * 4)
+    reach_x, reach_y = int(fw * 9), int(fh * 7)
     band_r = slice(int(max(0, fy - fh * 0.2)), int(min(H, fy + fh * 1.2)))
     band_c = slice(int(max(0, fx - fw * 0.2)), int(min(W, fx + fw * 1.2)))
     colp = std[band_r].mean(axis=0)
@@ -158,15 +158,16 @@ def find_overlay(std, gx, gy, face: tuple[float, float, float, float]) -> tuple[
     r = _walk(colp, int(fx + fw * 1.35), +1, reach_x, thr)
     t = _walk(rowp, int(fy - fh * 0.35), -1, reach_y, thr)
     b = _walk(rowp, int(fy + fh * 1.4), +1, reach_y, thr)
-    if None in (l, r, t, b):
+    real = sum(1 for v, edge in ((l, -1), (r, W), (t, -1), (b, H)) if v is not None and v != edge)
+    if real < 2:
         return None
-    real = sum(1 for v, edge in ((l, -1), (r, W), (t, -1), (b, H)) if v != edge)
+    ex0, ey0, ex1, ey1 = _estimate(face, W, H)
     gcol = gx[band_r].mean(axis=0)
     grow = gy[:, band_c].mean(axis=1)
-    x0 = 0 if l == -1 else _snap(gcol, l + 1)
-    x1 = W if r == W else _snap(gcol, r)
-    y0 = 0 if t == -1 else _snap(grow, t + 1)
-    y1 = H if b == H else _snap(grow, b)
+    x0 = ex0 if l is None else 0 if l == -1 else _snap(gcol, l + 1)
+    x1 = ex1 if r is None else W if r == W else _snap(gcol, r)
+    y0 = ey0 if t is None else 0 if t == -1 else _snap(grow, t + 1)
+    y1 = ey1 if b is None else H if b == H else _snap(grow, b)
     return (int(x0), int(y0), int(x1), int(y1)), real
 
 
@@ -176,7 +177,7 @@ def _plausible(rect: tuple[int, int, int, int], face, W: int, H: int) -> bool:
     if w <= 0 or h <= 0:
         return False
     fw = face[2]
-    return (0.5 <= w / h <= 2.6 and 0.1 <= fw / w <= 0.65 and w * h <= 0.45 * W * H
+    return (0.45 <= w / h <= 3.0 and 0.05 <= fw / w <= 0.7 and w * h <= 0.5 * W * H
             and x0 <= face[0] and x1 >= face[0] + fw and y0 <= face[1] + face[3] * 0.3 and y1 >= face[1] + face[3])
 
 
@@ -195,7 +196,7 @@ def locate(frames) -> tuple[dict | None, str]:
     if len(frames) < 3:
         return None, "мало кадров"
     H, W = frames[0].shape[:2]
-    tracks = [t for t in track_faces(detect_faces(frames)) if len(t.boxes) >= max(3, len(frames) * 0.35)]
+    tracks = [t for t in track_faces(detect_faces(frames)) if len(t.boxes) >= max(3, len(frames) * 0.25)]
     if not tracks:
         return None, "лицо в кадре почти не видно"
     std, gx, gy = motion_maps(frames)
@@ -207,7 +208,7 @@ def locate(frames) -> tuple[dict | None, str]:
         if ov and _plausible(ov[0], face, W, H) and ov[1] >= 2:
             rect, how = ov[0], f"граница по движению ({ov[1]} из 4 сторон)"
             score = presence * 2 + ov[1] * 0.5 + face[2] / W * 4
-        elif presence >= 0.6:
+        elif presence >= 0.4:
             rect, how = _estimate(face, W, H), "оценка по лицу"
             score = presence + face[2] / W * 4
         else:
@@ -254,3 +255,32 @@ def face_in_rect(ffmpeg: str, video: Path, duration: float, rect: dict, n: int =
             if x0 <= cx <= x1 and y0 <= cy <= y1:
                 return True
     return False
+
+
+def region_is_calm(ffmpeg: str, video: Path, duration: float, rect: dict, n: int = 8) -> bool:
+    """Область похожа на вебку (комната почти неподвижна, а игра вокруг живая), даже если лица сейчас не видно:
+    стример отошёл, смотрит вниз или в сторону."""
+    try:
+        import numpy  # noqa: F401
+    except ImportError:
+        return False
+    frames = _frames(ffmpeg, video, max(duration, 1.0), n=n)
+    if len(frames) < 3:
+        return False
+    std, _, _ = motion_maps(frames)
+    return calm_inside(std, rect)
+
+
+def calm_inside(std, rect: dict) -> bool:
+    import numpy as np
+
+    H, W = std.shape
+    x0, y0 = int(rect["x"] * W), int(rect["y"] * H)
+    x1, y1 = int(x0 + rect["w"] * W), int(y0 + rect["h"] * H)
+    if x1 - x0 < 8 or y1 - y0 < 8:
+        return False
+    inside = float(np.median(std[y0:y1, x0:x1]))
+    mask = np.ones_like(std, dtype=bool)
+    mask[y0:y1, x0:x1] = False
+    outside = float(np.median(std[mask])) if mask.any() else 0.0
+    return outside >= 6 and inside < outside * 0.4
