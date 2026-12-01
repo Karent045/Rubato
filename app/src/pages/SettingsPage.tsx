@@ -1,5 +1,6 @@
 import { CheckCircle2, KeyRound, Trash2 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
+import { DiskUsage } from "../components/DiskUsage";
 import { TelegramPanel } from "../components/TelegramPanel";
 import { Button, Card, ErrorBox, Field, Info, Spinner, Toggle, inputCls } from "../components/ui";
 import { useSaveSettings, useSecretMutations, useSecrets, useSettings } from "../lib/hooks";
@@ -181,6 +182,7 @@ function SettingsForm({ initial }: { initial: AppSettingsOut }) {
       </Section>
 
       <Section title="Папки и диск">
+        <DiskUsage />
         <Field label="Папка записей" hint={`Пусто — по умолчанию: ${initial.effective_recordings_dir}`}>
           <input className={inputCls} value={f.recordings_dir ?? ""} onChange={(e) => set("recordings_dir", e.target.value || null)} placeholder={initial.effective_recordings_dir} />
         </Field>

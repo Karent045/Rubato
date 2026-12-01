@@ -502,3 +502,12 @@ def test_keep_hours_schedules_deletion(config, tmp_path):
         analyze_recording(s, rec, config.paths, twitch=None, llm=None)
         assert rec.status == RecordingStatus.PROCESSED
         assert timedelta(hours=1.9) < rec.delete_after - utcnow() <= timedelta(hours=2)
+
+
+def test_disk_usage(client, config):
+    f = config.paths.clips / "s" / "a.mp4"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_bytes(b"\0" * 5000)
+    d = client.get("/api/system/disk").json()
+    assert d["total"] > d["free"] > 0 and d["clips"] >= 5000 and d["clips_files"] >= 1
+    assert d["recordings_limit"] <= d["total"]
