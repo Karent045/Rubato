@@ -64,6 +64,23 @@ def make_llm(s: Session, secrets: SecretStore, http: httpx.Client | None = None)
     return LLM(cfg.llm_provider, cfg.llm_model, key, cfg.llm_base_url, http=http)
 
 
+def make_speech(s: Session, secrets: SecretStore, paths: Paths, rec: Recording):
+    """Распознавание речи для заголовков — только облако (Groq): быстро и не грузит сервер."""
+    cfg = settings_store.load_settings(s)
+    key = secrets.get("groq_api_key")
+    ff = media.find_tool("ffmpeg", paths)
+    if not (cfg.titles_use_speech and key and ff and cfg.stt_engine != "local"):
+        return None
+    lang = EditSettings.model_validate(rec.streamer.edit_settings or {}).language
+
+    def run(path: Path):
+        from ..render.subtitles import transcribe_api
+
+        return transcribe_api(path, api_key=key, ffmpeg=ff, model=cfg.stt_cloud_model, language=lang)
+
+    return run
+
+
 def stream_segments(s: Session, rec: Recording) -> list[Recording]:
     if not rec.stream_id:
         return [rec]
@@ -102,8 +119,9 @@ def _downsample(xs: list[float], how=max) -> list[float]:
 
 def analyze_recording(
     s: Session, rec: Recording, paths: Paths, *, twitch: TwitchService | None, llm: LLM | None,
-    create_clips: bool = True,
+    create_clips: bool = True, speech=None,
 ) -> list[Clip]:
+    """speech(path) -> list[Word]: распознать речь ролика (для умных заголовков); None — без речи."""
     st: Streamer = rec.streamer
     es = EditSettings.model_validate(st.edit_settings or {})
     ff = media.find_tool("ffmpeg", paths)
@@ -154,12 +172,12 @@ def analyze_recording(
     moments = pick_moments(score, parts, audio, chat, marks, min_score=es.min_score, max_count=budget,
                            min_len=es.clip_min_s, max_len=es.clip_max_s, forced=forced) if create_clips else []
 
-    titles = _titles(moments, chat, llm, st, rec, es)
     offset = stream_offset(s, rec)
     created: list[Clip] = []
     segs = stream_segments(s, rec)
     nxt = next((x for x in segs if x.started_at > rec.started_at and x.file_path and Path(x.file_path).is_file()), None)
     _, clips_dir = settings_store.effective_dirs(settings_store.load_settings(s), paths)
+    made: list[tuple[Moment, Clip]] = []
     with tempfile.TemporaryDirectory(prefix="cf_cut_") as tmp:
         for i, m in enumerate(moments):
             files = [src]
@@ -174,13 +192,12 @@ def analyze_recording(
             except RuntimeError as e:
                 log.error("%s", e, extra={"streamer_id": st.id})
                 continue
-            t = titles.get(i, {})
             clip = Clip(
                 streamer_id=st.id, recording_id=rec.id, stream_id=rec.stream_id,
                 source_start_s=round(offset + m.start, 1), source_end_s=round(offset + end, 1),
                 score=m.score, signals={**m.signals, "category": m.category},
-                title=t.get("title") or heuristic_title(m, i + already, st.display_name),
-                description=t.get("description", ""), hashtags=t.get("hashtags") or _default_tags(st, rec),
+                title=heuristic_title(m, i + already, st.display_name, chat=chat),
+                description="", hashtags=_default_tags(st, rec),
                 source_path=str(out), file_path=str(out), origin="marker" if m.category == "marker" else "auto",
                 duration_s=round(end - m.start, 1),
                 status=ClipStatus.CANDIDATE if es.auto_render else ClipStatus.RENDERED,
@@ -192,10 +209,30 @@ def analyze_recording(
             s.add(clip)
             s.flush()
             created.append(clip)
+            made.append((m, clip))
             for mid in m.signals.get("marker_ids", []):
                 mk = s.get(Marker, mid)
                 if mk:
                     mk.clip_id = clip.id
+
+    # Заголовки: LLM видит чат вокруг момента и (если есть ключ Groq) расшифровку речи стримера.
+    if made and llm:
+        speech_text: dict[int, str] = {}
+        if speech:
+            for i, (_, clip) in enumerate(made):
+                try:
+                    ws = speech(Path(clip.source_path))
+                    clip.words = [{"start": w.start, "end": w.end, "text": w.text} for w in ws]  # пригодится для субтитров
+                    speech_text[i] = " ".join(w.text for w in ws)[:1200]
+                except Exception as e:
+                    log.warning("Речь для заголовка не распознана: %s", e, extra={"streamer_id": st.id})
+        titles = _titles([m for m, _ in made], chat, llm, st, rec, es, speech_text)
+        for i, (_, clip) in enumerate(made):
+            t = titles.get(i)
+            if t:
+                clip.title = t["title"]
+                clip.description = t.get("description", "")
+                clip.hashtags = t.get("hashtags") or clip.hashtags
 
     rec.analysis = {
         "step": STEP, "duration": dur, "offset": offset,
@@ -220,14 +257,16 @@ def _default_tags(st: Streamer, rec: Recording) -> list[str]:
     return [t for t in tags if t]
 
 
-def _titles(moments: list[Moment], chat, llm: LLM | None, st: Streamer, rec: Recording, es: EditSettings) -> dict[int, dict]:
+def _titles(moments: list[Moment], chat, llm: LLM | None, st: Streamer, rec: Recording, es: EditSettings,
+            speech: dict[int, str] | None = None) -> dict[int, dict]:
     if not moments or not llm:
         return {}
     items = []
     for i, m in enumerate(moments):
-        lines = [f"{u}: {t}" for (t_rel, u, t) in chat.messages if m.start - 5 <= t_rel <= m.end + 15]
-        items.append({"id": i, "chat": lines[:60], "category": m.category,
-                      "speech": None})
+        # реакция чата отстаёт от события на несколько секунд
+        lines = [t for (t_rel, u, t) in chat.messages if m.start <= t_rel <= m.end + 12]
+        items.append({"id": i, "chat": lines[:50], "category": m.category,
+                      "speech": (speech or {}).get(i)})
     try:
         res = titles_for_moments(llm, items, streamer=st.display_name, stream_title=rec.stream_title or "",
                                  game=rec.game or "", language=es.language)

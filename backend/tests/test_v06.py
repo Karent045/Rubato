@@ -298,3 +298,53 @@ def test_apply_subtitles_rerenders_with_cloud_words(config, tmp_path, monkeypatc
             assert s.get(Clip, cid).words[0]["text"] == "ЭЙС"
             build_spec(s, s.get(Clip, cid), config.paths, tmp_path, secrets=secrets)
             assert calls == ["whisper-large-v3"]  # распознанное кешируется
+
+
+def test_titles_hear_streamer_speech(config, tmp_path):
+    """LLM получает расшифровку речи; распознанные слова сохраняются для будущих субтитров."""
+    import subprocess
+
+    from clipfarm.models import Recording, RecordingStatus
+    from clipfarm.render.subtitles import Word
+    from clipfarm.services.moments import analyze_recording
+
+    src = tmp_path / "q.ts"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25:duration=50",
+                    "-f", "lavfi", "-i", "sine=duration=50", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-f", "mpegts", str(src)], check=True)
+
+    class FakeLLM:
+        def __init__(self):
+            self.user = ""
+
+        def complete_json(self, system, user, max_tokens=0):
+            self.user = user
+            assert "НЕ КАПСОМ" in system
+            return {"items": [{"id": 0, "title": "Строго тащит клатч 1 в 3", "description": "d", "hashtags": ["cs2"]}]}
+
+    llm = FakeLLM()
+    app = create_app(config, start_workers=False)
+    start = utcnow() - timedelta(minutes=5)
+    with app.state.db.session() as s:
+        st = Streamer(login="strogo", display_name="StRoGo", edit_settings={"auto_render": False})
+        s.add(st)
+        s.flush()
+        rec = Recording(streamer_id=st.id, started_at=start, status=RecordingStatus.DONE, kind="live",
+                        file_path=str(src), duration_s=50)
+        s.add(rec)
+        s.add(Marker(streamer_id=st.id, ts=start + timedelta(seconds=30), source="button"))
+        s.commit()
+        clips = analyze_recording(s, rec, config.paths, twitch=None, llm=llm,
+                                  speech=lambda p: [Word(0.5, 1.2, "один"), Word(1.2, 2.0, "в"), Word(2.0, 2.6, "трёх")])
+        assert len(clips) == 1
+        assert clips[0].title == "Строго тащит клатч 1 в 3"
+        assert "один в трёх" in llm.user
+        assert [w["text"] for w in clips[0].words] == ["один", "в", "трёх"]
+
+
+def test_chat_phrase_title():
+    from clipfarm.moments.detect import Moment, heuristic_title
+
+    msgs = [(10.0, f"u{i}", "он реально поставил всё") for i in range(5)] + [(11.0, f"x{i}", "KEKW") for i in range(9)]
+    m = Moment(start=5, end=20, peak=10, score=80, category="laugh", signals={})
+    assert heuristic_title(m, 0, "StRoGo", chat=_chat(60, msgs)) == "StRoGo: чат пишет «он реально поставил всё»"

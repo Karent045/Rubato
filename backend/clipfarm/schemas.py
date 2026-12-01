@@ -363,6 +363,8 @@ class AppSettings(BaseModel):
     # Распознавание: cloud — Whisper Large v3 через Groq (ключ groq_api_key), local — faster-whisper на этом ПК
     stt_engine: Literal["auto", "cloud", "local"] = "auto"
     stt_cloud_model: Literal["whisper-large-v3", "whisper-large-v3-turbo"] = "whisper-large-v3"
+    # Умные заголовки: LLM слышит, что сказал стример (речь распознаётся в облаке, субтитры при этом не включаются)
+    titles_use_speech: bool = True
     rubato_url: str = Field(default="https://my-tg-bot-hblz.onrender.com", max_length=300,
                             pattern=r"^https?://[^\s/]+(:\d+)?/?$")
     telegram_enabled: bool = False

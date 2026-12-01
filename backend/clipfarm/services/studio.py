@@ -18,7 +18,7 @@ from ..render.pipeline import BannerSpec, RenderSpec, banner_box, copy_font
 from ..render.styles import BUILTIN_STYLES, Style, builtin
 from ..render.subtitles import Word, build_ass, transcribe, whisper_available
 from ..render.text import hex_rgb, render_sub_preview, render_title
-from ..render.webcam import detect_webcam
+from ..render.webcam import detect_webcam, face_in_rect
 from ..schemas import EditSettings
 from . import media, settings_store
 
@@ -156,17 +156,24 @@ def _source(clip: Clip) -> Path:
     return src
 
 
+WEBCAM_DETECTOR_VERSION = 2
+
+
 def ensure_webcam(s: Session, st: Streamer, es: EditSettings, src: Path, duration: float, paths: Paths) -> dict | None:
     if es.webcam_mode == "manual" and es.webcam_rect:
         return es.webcam_rect.model_dump()
-    if es.webcam_auto:
-        return es.webcam_auto.model_dump()
     ff = media.find_tool("ffmpeg", paths)
     if not ff:
-        return None
+        return es.webcam_auto.model_dump() if es.webcam_auto else None
+    fresh = (st.edit_settings or {}).get("webcam_auto_v") == WEBCAM_DETECTOR_VERSION
+    if es.webcam_auto and fresh:  # области, найденные старым детектором (v0.6 и раньше), ищем заново
+        cached = es.webcam_auto.model_dump()
+        # стример мог сменить сцену/раскладку или уйти от камеры — проверяем на этом ролике
+        if face_in_rect(ff, src, duration, cached):
+            return cached
     rect = detect_webcam(ff, src, duration)
     if rect:
-        save_edit_keys(s, st, {"webcam_auto": rect})
+        save_edit_keys(s, st, {"webcam_auto": rect, "webcam_auto_v": WEBCAM_DETECTOR_VERSION})
     return rect
 
 

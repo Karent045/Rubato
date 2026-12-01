@@ -140,6 +140,12 @@ function SettingsForm({ initial }: { initial: AppSettingsOut }) {
               </select>
             </Field>
             {secret("groq_api_key")}
+            <ToggleRow
+              label="Заголовки слышат стримера"
+              hint="Речь каждого нового ролика распознаётся в облаке, и ИИ пишет заголовок по тому, что реально сказано. Субтитры от этого не включаются, но потом применяются мгновенно."
+              checked={f.titles_use_speech}
+              onChange={(v) => set("titles_use_speech", v)}
+            />
           </>
         )}
         {f.stt_engine !== "cloud" && (

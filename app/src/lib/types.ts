@@ -275,6 +275,7 @@ export interface AppSettings {
   subtitles_mode: "manual" | "auto";
   stt_engine: "auto" | "cloud" | "local";
   stt_cloud_model: "whisper-large-v3" | "whisper-large-v3-turbo";
+  titles_use_speech: boolean;
   telegram_enabled: boolean;
   telegram_chat_id: string | null;
   rubato_url: string;

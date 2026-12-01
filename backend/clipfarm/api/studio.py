@@ -323,7 +323,7 @@ async def detect(streamer_id: int, request: Request, cfg: ConfigDep):
             rect = detect_webcam(ff, src, p.duration_s)
             if not rect:
                 return {"found": False, "rect": None, "clip_id": clip.id}
-            studio.save_edit_keys(s, st, {"webcam_auto": rect, "webcam_mode": "auto"})
+            studio.save_edit_keys(s, st, {"webcam_auto": rect, "webcam_mode": "auto", "webcam_auto_v": studio.WEBCAM_DETECTOR_VERSION})
             return {"found": True, "rect": rect, "clip_id": clip.id}
 
     return await asyncio.to_thread(work)

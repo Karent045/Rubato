@@ -238,9 +238,34 @@ HEURISTIC_TITLES = {
 }
 
 
-def heuristic_title(m: Moment, i: int, streamer: str) -> str:
+_EMOTE = re.compile(r"^[A-Za-z0-9_]+$")  # KEKW, LUL, Pog — смайлы Twitch, в заголовок не годятся
+
+
+def chat_phrase(chat: ChatSeries, start: float, end: float, min_users: int = 4) -> str | None:
+    """Фраза, которую чат дружно повторял в момент (≥ min_users разных зрителей)."""
+    users: dict[str, set[str]] = {}
+    shown: dict[str, str] = {}
+    for t, u, msg in chat.messages:
+        if not (start <= t <= end + 12) or not msg:
+            continue
+        txt = " ".join(msg.split())
+        key = txt.lower().strip("!?.)( ")
+        if not (4 <= len(key) <= 40) or _EMOTE.match(key.replace(" ", "")) or key.startswith(("!", "@", "http")):
+            continue
+        users.setdefault(key, set()).add(u.lower())
+        shown.setdefault(key, txt)
+    best = max(users, key=lambda k: len(users[k]), default=None)
+    if best and len(users[best]) >= min_users:
+        return shown[best][:40]
+    return None
+
+
+def heuristic_title(m: Moment, i: int, streamer: str, chat: ChatSeries | None = None) -> str:
     if m.clip_title and len(m.clip_title.strip()) >= 4:
         return m.clip_title.strip()[:90]  # зрители уже придумали название
+    phrase = chat_phrase(chat, m.start, m.end) if chat else None
+    if phrase:
+        return f"{streamer}: чат пишет «{phrase}»"
     if m.category == "marker" and m.signals.get("marker") == "chat":
         return f"{streamer}: чат кричал «клипай!»"
     variants = HEURISTIC_TITLES.get(m.category, HEURISTIC_TITLES[None])
