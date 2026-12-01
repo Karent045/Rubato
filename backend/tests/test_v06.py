@@ -348,3 +348,23 @@ def test_chat_phrase_title():
     msgs = [(10.0, f"u{i}", "он реально поставил всё") for i in range(5)] + [(11.0, f"x{i}", "KEKW") for i in range(9)]
     m = Moment(start=5, end=20, peak=10, score=80, category="laugh", signals={})
     assert heuristic_title(m, 0, "StRoGo", chat=_chat(60, msgs)) == "StRoGo: чат пишет «он реально поставил всё»"
+
+
+def test_video_download_has_filename(client, config):
+    with client.app.state.db.session() as s:
+        st = Streamer(login="dl", display_name="DL")
+        s.add(st)
+        s.flush()
+        f = config.paths.clips / "dl" / "x.mp4"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(b"\0" * 100)
+        c = Clip(streamer_id=st.id, title="Клатч 1 в 3 🔥 / финал", score=1, source_start_s=0, source_end_s=1,
+                 file_path=str(f), status=ClipStatus.RENDERED)
+        s.add(c)
+        s.commit()
+        cid = c.id
+    r = client.get(f"/api/clips/{cid}/video?download=1")
+    assert r.status_code == 200
+    cd = r.headers["content-disposition"]
+    assert cd.startswith("attachment") and "%D0%9A%D0%BB%D0%B0%D1%82%D1%87" in cd  # «Клатч», UTF-8
+    assert "content-disposition" not in client.get(f"/api/clips/{cid}/video").headers

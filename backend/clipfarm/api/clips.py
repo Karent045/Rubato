@@ -186,11 +186,21 @@ def _media(path: str | None, cfg: AppConfig, s: Session) -> Path:
 
 
 @router.get("/clips/{clip_id}/video")
-def clip_video(clip_id: int, s: SessionDep, cfg: ConfigDep):
+def clip_video(clip_id: int, s: SessionDep, cfg: ConfigDep, download: bool = False):
     c = _clip(s, clip_id)
     p = _media(c.file_path, cfg, s)
     mime = {".mov": "video/quicktime", ".webm": "video/webm"}.get(p.suffix.lower(), "video/mp4")
+    if download:  # «Сохранить»: браузер скачивает файл с понятным именем
+        return FileResponse(p, media_type=mime, filename=download_name(c, p.suffix))
     return FileResponse(p, media_type=mime)  # Starlette поддерживает Range → перемотка в плеере
+
+
+def download_name(c: Clip, suffix: str) -> str:
+    import re
+
+    base = re.sub(r"[^\w\s.-]+", "", c.title or "", flags=re.UNICODE).strip()
+    base = re.sub(r"\s+", " ", base)[:60] or f"clip_{c.id}"
+    return f"{base}{suffix or '.mp4'}"
 
 
 @router.get("/clips/{clip_id}/thumbnail")

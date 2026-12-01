@@ -1,3 +1,4 @@
+import { SaveVideoButton } from "./SaveVideoButton";
 import { CalendarClock, Captions, Clapperboard, Film, Rocket, Save, Send, Trash2, Upload, Wand2, X } from "lucide-react";
 import { useMemo, useRef, useState, type DragEvent } from "react";
 import { mediaUrl } from "../lib/api";
@@ -219,10 +220,14 @@ function ClipEditor({ clip, accounts, linkedIds, onClose }: { clip: Clip; accoun
               src={mediaUrl(`/api/clips/${clip.id}/video`)}
               poster={clip.has_thumbnail ? mediaUrl(`/api/clips/${clip.id}/thumbnail`, clip.id) : undefined}
               controls
+              playsInline
               className="aspect-[9/16] w-full rounded-xl bg-black object-contain"
             />
           ) : (
             <ClipThumb c={clip} />
+          )}
+          {clip.has_video && clip.render_status !== "rendering" && (
+            <SaveVideoButton clipId={clip.id} title={clip.title} version={clip.rendered_at} />
           )}
           <div className="flex flex-wrap gap-2 text-xs text-muted">
             <Badge tone={CLIP_STATUS[clip.status].tone}>{CLIP_STATUS[clip.status].label}</Badge>
