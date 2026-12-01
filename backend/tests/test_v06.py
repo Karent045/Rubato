@@ -456,3 +456,49 @@ def test_old_per_stream_limit_migrated():
     assert old.max_clips_per_stream == 200 and old.min_score == 45 and old.clips_per_hour == 8
     custom = EditSettings.model_validate({"max_clips_per_stream": 8, "clips_per_hour": 3})
     assert custom.max_clips_per_stream == 8
+
+
+def test_purge_keeps_clips_and_unprocessed(client, config):
+    from clipfarm.models import Recording, RecordingStatus
+
+    d = config.paths.recordings
+    d.mkdir(parents=True, exist_ok=True)
+    done, fresh, clipf = d / "a.ts", d / "b.ts", config.paths.clips / "c.mp4"
+    clipf.parent.mkdir(parents=True, exist_ok=True)
+    for f in (done, fresh, clipf):
+        f.write_bytes(b"\0" * 1000)
+    with client.app.state.db.session() as s:
+        st = Streamer(login="pg", display_name="PG")
+        s.add(st)
+        s.flush()
+        s.add(Recording(streamer_id=st.id, started_at=utcnow(), status=RecordingStatus.PROCESSED, file_path=str(done)))
+        s.add(Recording(streamer_id=st.id, started_at=utcnow(), status=RecordingStatus.DONE, file_path=str(fresh)))
+        s.add(Clip(streamer_id=st.id, title="c", score=1, source_start_s=0, source_end_s=1, file_path=str(clipf),
+                   source_path=str(clipf), status=ClipStatus.RENDERED))
+        s.commit()
+    r = client.post("/api/recordings/purge").json()
+    assert r["deleted"] == 1
+    assert not done.exists() and fresh.exists() and clipf.exists()
+
+
+def test_keep_hours_schedules_deletion(config, tmp_path):
+    from clipfarm.models import Recording, RecordingStatus
+    from clipfarm.services import settings_store
+    from clipfarm.services.moments import analyze_recording
+
+    src = _quiet_ts(tmp_path, 30)
+    app = create_app(config, start_workers=False)
+    with app.state.db.session() as s:
+        cfg = settings_store.load_settings(s)
+        cfg.recordings_keep_h = 2
+        settings_store.save_settings(s, cfg)
+        st = Streamer(login="kh", display_name="K", edit_settings={"auto_render": False})
+        s.add(st)
+        s.flush()
+        rec = Recording(streamer_id=st.id, started_at=utcnow(), status=RecordingStatus.DONE, kind="live",
+                        file_path=str(src), duration_s=30)
+        s.add(rec)
+        s.commit()
+        analyze_recording(s, rec, config.paths, twitch=None, llm=None)
+        assert rec.status == RecordingStatus.PROCESSED
+        assert timedelta(hours=1.9) < rec.delete_after - utcnow() <= timedelta(hours=2)

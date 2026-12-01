@@ -312,6 +312,28 @@ def reanalyze(rid: int, s: SessionDep):
     r.status, r.error = RecordingStatus.DONE, None
 
 
+@router.post("/recordings/purge")
+def purge_recordings(s: SessionDep, streamer_id: int | None = None):
+    """Удалить файлы всех уже нарезанных записей. Ролики, их исходники и база не трогаются;
+    недонарезанные части и идущая запись остаются."""
+    q = select(Recording).where(Recording.status == RecordingStatus.PROCESSED, Recording.file_path.is_not(None))
+    if streamer_id:
+        q = q.where(Recording.streamer_id == streamer_id)
+    n = freed = 0
+    for r in s.scalars(q):
+        f = Path(r.file_path)
+        try:
+            size = f.stat().st_size if f.is_file() else 0
+            f.unlink(missing_ok=True)
+        except OSError:
+            continue
+        r.status = RecordingStatus.DELETED
+        n += 1
+        freed += size
+    log.info("Удалены записи: %d (освобождено %.1f ГБ), ролики остались", n, freed / 1024 ** 3)
+    return {"deleted": n, "freed_gb": round(freed / 1024 ** 3, 2)}
+
+
 @router.delete("/streamers/{sid}/streams/{stream_id}", status_code=204)
 def delete_stream(sid: int, stream_id: str, s: SessionDep, request: Request):
     rec = getattr(request.app.state, "recorder", None)

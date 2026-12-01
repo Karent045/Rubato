@@ -4,6 +4,8 @@ import { TelegramPanel } from "../components/TelegramPanel";
 import { Button, Card, ErrorBox, Field, Info, Spinner, Toggle, inputCls } from "../components/ui";
 import { useSaveSettings, useSecretMutations, useSecrets, useSettings } from "../lib/hooks";
 import type { AppSettings, AppSettingsOut } from "../lib/types";
+import { api } from "../lib/api";
+import { errText, useToast } from "../lib/toast";
 
 const SECRET_HINTS: Record<string, string> = {
   twitch_client_id: "Создайте приложение на dev.twitch.tv/console → Applications. Нужен для отслеживания онлайна и Get Clips API.",
@@ -188,6 +190,19 @@ function SettingsForm({ initial }: { initial: AppSettingsOut }) {
         <Field label="Лимит диска, ГБ" hint="При превышении самые старые обработанные записи удаляются автоматически.">
           <input type="number" min={5} className={inputCls} value={f.disk_limit_gb} onChange={(e) => set("disk_limit_gb", Number(e.target.value))} />
         </Field>
+        <Field
+          label="Записи после нарезки"
+          hint="Ролики, их исходники и субтитры остаются всегда. Запись нужна только для ручной нарезки на Таймлайне и повторного анализа."
+        >
+          <select className={inputCls} value={f.recordings_keep_h} onChange={(e) => set("recordings_keep_h", Number(e.target.value))}>
+            <option value={0}>Хранить (удаляются только при нехватке места)</option>
+            <option value={1}>Удалять через 1 час — оставлять только ролики</option>
+            <option value={6}>Удалять через 6 часов</option>
+            <option value={24}>Удалять через сутки</option>
+            <option value={72}>Удалять через 3 дня</option>
+          </select>
+        </Field>
+        <PurgeButton />
         <p className="text-xs text-muted">Данные приложения: {initial.data_dir}</p>
       </Section>
 
@@ -230,4 +245,38 @@ export function SettingsPage() {
   if (isLoading) return <Spinner className="mx-auto mt-20 h-8 w-8" />;
   if (error || !data) return <ErrorBox error={error} />;
   return <SettingsForm initial={data} />;
+}
+
+function PurgeButton() {
+  const push = useToast();
+  const [ask, setAsk] = useState(false);
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button
+        variant={ask ? "danger" : "ghost"}
+        loading={busy}
+        onClick={async () => {
+          if (!ask) return setAsk(true);
+          setBusy(true);
+          try {
+            const r = await api.purgeRecordings();
+            push({ kind: "success", title: `Удалено записей: ${r.deleted}`, text: `Освобождено ${r.freed_gb} ГБ. Ролики на месте.` });
+          } catch (e) {
+            push({ kind: "error", title: "Не получилось", text: errText(e) });
+          } finally {
+            setBusy(false);
+            setAsk(false);
+          }
+        }}
+      >
+        <Trash2 className="h-4 w-4" /> {ask ? "Точно удалить все нарезанные записи?" : "Удалить нарезанные записи сейчас"}
+      </Button>
+      {ask && (
+        <button className="text-sm text-muted hover:underline" onClick={() => setAsk(false)}>
+          Отмена
+        </button>
+      )}
+    </div>
+  );
 }

@@ -305,6 +305,11 @@ def analyze_recording(
     }
     rec.analyzed_at = utcnow()
     rec.status = RecordingStatus.PROCESSED
+    keep_h = settings_store.load_settings(s).recordings_keep_h
+    if keep_h and create_clips:  # «оставлять только ролики»: запись больше не нужна после нарезки
+        when = utcnow() + timedelta(hours=keep_h)
+        if rec.delete_after is None or rec.delete_after > when:
+            rec.delete_after = when
     rec.error = None
     if created:
         log.info("Найдено моментов: %d (%s, часть %s)", len(created), st.display_name,

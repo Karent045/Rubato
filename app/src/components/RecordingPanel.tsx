@@ -146,7 +146,7 @@ export function StreamsList({ streamerId, onOpen }: { streamerId: number; onOpen
                   Удалить файлы?
                 </Button>
               ) : (
-                <button className={cn("rounded-lg p-1.5 text-muted opacity-0 transition hover:bg-panel-2 hover:text-red-300 group-hover:opacity-100")} title="Удалить запись (ролики останутся)" onClick={() => setConfirm(st.stream_id)}>
+                <button className={cn("rounded-lg p-1.5 text-muted transition hover:bg-panel-2 hover:text-red-300 sm:opacity-0 sm:group-hover:opacity-100")} title="Удалить запись (ролики останутся)" onClick={() => setConfirm(st.stream_id)}>
                   <Trash2 className="h-4 w-4" />
                 </button>
               )}

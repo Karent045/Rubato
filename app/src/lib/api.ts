@@ -226,6 +226,7 @@ export const api = {
   markers: (sid?: number) => request<Marker[]>(`/api/markers${sid ? `?streamer_id=${sid}` : ""}`),
   completeTikTok: (url: string) =>
     request<unknown>("/api/accounts/tiktok/complete", { method: "POST", body: JSON.stringify({ url }) }),
+  purgeRecordings: () => request<{ deleted: number; freed_gb: number }>("/api/recordings/purge", { method: "POST" }),
   telegram: () => request<TelegramStatus>("/api/telegram"),
   telegramLink: () => request<{ bot: string; code: string; url: string }>("/api/telegram/link", { method: "POST" }),
   telegramTest: () => request<void>("/api/telegram/test", { method: "POST" }),

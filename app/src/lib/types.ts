@@ -267,6 +267,7 @@ export interface AppSettings {
   recordings_dir: string | null;
   clips_dir: string | null;
   disk_limit_gb: number;
+  recordings_keep_h: number;
   autostart: boolean;
   minimize_to_tray: boolean;
   llm_provider: "openai" | "anthropic" | "openai_compatible";
