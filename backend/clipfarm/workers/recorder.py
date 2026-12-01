@@ -314,6 +314,14 @@ class RecorderWorker:
                         st.display_name = u.get("display_name") or st.display_name
 
     def _mark_task(self, sid: int, info, message: str | None, *, error: bool = False) -> None:
+        from sqlalchemy.exc import OperationalError
+
+        try:
+            self._mark_task_inner(sid, info, message, error=error)
+        except OperationalError as e:  # база занята монтажом — отметимся на следующем круге, запись не трогаем
+            log.debug("heartbeat записи отложен: %s", e)
+
+    def _mark_task_inner(self, sid: int, info, message: str | None, *, error: bool = False) -> None:
         is_err = error
         with self.db.session() as s:
             t = s.scalar(select(Task).where(Task.streamer_id == sid, Task.kind == TaskKind.RECORD))

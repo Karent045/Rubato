@@ -214,9 +214,13 @@ def analyze_recording(
                 mk = s.get(Marker, mid)
                 if mk:
                     mk.clip_id = clip.id
+            # SQLite держит блокировку записи до commit: не держим её, пока ffmpeg режет следующий момент,
+            # иначе запись стрима не может отметиться (heartbeat) и падает с «database is locked»
+            s.commit()
 
     # Заголовки: LLM видит чат вокруг момента и (если есть ключ Groq) расшифровку речи стримера.
     if made and llm:
+        s.commit()  # сетевые запросы (распознавание, LLM) — без открытой транзакции записи
         speech_text: dict[int, str] = {}
         if speech:
             for i, (_, clip) in enumerate(made):
