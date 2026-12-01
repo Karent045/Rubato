@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, KeyRound, Trash2 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { DiskUsage } from "../components/DiskUsage";
@@ -251,34 +252,52 @@ export function SettingsPage() {
 
 function PurgeButton() {
   const push = useToast();
-  const [ask, setAsk] = useState(false);
+  const qc = useQueryClient();
+  const [ask, setAsk] = useState<null | "cut" | "all">(null);
   const [busy, setBusy] = useState(false);
+  const run = async (all: boolean) => {
+    setBusy(true);
+    try {
+      const r = await api.purgeRecordings(all);
+      push({ kind: "success", title: `Удалено записей: ${r.deleted}`, text: `Освобождено ${r.freed_gb} ГБ. Ролики на месте.` });
+      qc.invalidateQueries({ queryKey: ["disk"] });
+    } catch (e) {
+      push({ kind: "error", title: "Не получилось", text: errText(e) });
+    } finally {
+      setBusy(false);
+      setAsk(null);
+    }
+  };
+  if (ask) {
+    return (
+      <div className="space-y-3 rounded-xl border border-red-500/40 bg-red-500/10 p-4 text-sm">
+        <div className="font-semibold text-red-200">
+          {ask === "all" ? "Удалить ВСЕ записи прямо сейчас?" : "Удалить все уже нарезанные записи?"}
+        </div>
+        <div className="text-slate-300">
+          {ask === "all"
+            ? "Удалятся все записи, кроме той, что пишется прямо сейчас. Из ещё не нарезанных кусков роликов уже не будет. Готовые ролики останутся."
+            : "Готовые ролики останутся. Вырезать что-то вручную на Таймлайне из этих стримов будет нельзя."}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="danger" loading={busy} onClick={() => run(ask === "all")}>
+            <Trash2 className="h-4 w-4" /> Да, удалить
+          </Button>
+          <Button variant="ghost" onClick={() => setAsk(null)}>
+            Отмена
+          </Button>
+        </div>
+      </div>
+    );
+  }
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <Button
-        variant={ask ? "danger" : "ghost"}
-        loading={busy}
-        onClick={async () => {
-          if (!ask) return setAsk(true);
-          setBusy(true);
-          try {
-            const r = await api.purgeRecordings();
-            push({ kind: "success", title: `Удалено записей: ${r.deleted}`, text: `Освобождено ${r.freed_gb} ГБ. Ролики на месте.` });
-          } catch (e) {
-            push({ kind: "error", title: "Не получилось", text: errText(e) });
-          } finally {
-            setBusy(false);
-            setAsk(false);
-          }
-        }}
-      >
-        <Trash2 className="h-4 w-4" /> {ask ? "Точно удалить все нарезанные записи?" : "Удалить нарезанные записи сейчас"}
+    <div className="flex flex-col gap-2 sm:flex-row">
+      <Button variant="ghost" onClick={() => setAsk("cut")}>
+        <Trash2 className="h-4 w-4" /> Удалить нарезанные записи
       </Button>
-      {ask && (
-        <button className="text-sm text-muted hover:underline" onClick={() => setAsk(false)}>
-          Отмена
-        </button>
-      )}
+      <Button variant="danger" onClick={() => setAsk("all")}>
+        <Trash2 className="h-4 w-4" /> Удалить все записи сейчас
+      </Button>
     </div>
   );
 }

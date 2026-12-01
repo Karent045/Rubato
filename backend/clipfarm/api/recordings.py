@@ -313,10 +313,15 @@ def reanalyze(rid: int, s: SessionDep):
 
 
 @router.post("/recordings/purge")
-def purge_recordings(s: SessionDep, streamer_id: int | None = None):
-    """Удалить файлы всех уже нарезанных записей. Ролики, их исходники и база не трогаются;
-    недонарезанные части и идущая запись остаются."""
-    q = select(Recording).where(Recording.status == RecordingStatus.PROCESSED, Recording.file_path.is_not(None))
+def purge_recordings(s: SessionDep, request: Request, streamer_id: int | None = None, all: bool = False):
+    """Удалить файлы записей. По умолчанию — только уже нарезанные; all=true — все, кроме идущей прямо сейчас
+    (ещё не нарезанные куски тоже: роликов из них уже не будет). Ролики, их исходники, чат и база не трогаются."""
+    import time
+
+    statuses = [RecordingStatus.PROCESSED]
+    if all:
+        statuses += [RecordingStatus.DONE, RecordingStatus.ERROR]
+    q = select(Recording).where(Recording.status.in_(statuses), Recording.file_path.is_not(None))
     if streamer_id:
         q = q.where(Recording.streamer_id == streamer_id)
     n = freed = 0
@@ -330,6 +335,24 @@ def purge_recordings(s: SessionDep, streamer_id: int | None = None):
         r.status = RecordingStatus.DELETED
         n += 1
         freed += size
+    if all and not streamer_id:
+        # «потерянные» файлы в папке записей (обрывки после сбоев/перезапусков), кроме пишущихся сейчас
+        rec_dir, clips_dir = settings_store.effective_dirs(settings_store.load_settings(s), request.app.state.config.paths)
+        active = {Path(p).resolve() for (p,) in s.execute(select(Recording.file_path).where(
+            Recording.status == RecordingStatus.RECORDING, Recording.file_path.is_not(None)))}
+        if rec_dir.is_dir() and not media.is_inside(clips_dir, rec_dir):
+            for f in rec_dir.rglob("*"):
+                if f.suffix.lower() not in (".ts", ".mp4", ".mkv", ".flv", ".part") or not f.is_file():
+                    continue
+                try:
+                    st = f.stat()
+                    if f.resolve() in active or time.time() - st.st_mtime < 1800:
+                        continue  # пишется сейчас
+                    f.unlink()
+                    n += 1
+                    freed += st.st_size
+                except OSError:
+                    pass
     log.info("Удалены записи: %d (освобождено %.1f ГБ), ролики остались", n, freed / 1024 ** 3)
     return {"deleted": n, "freed_gb": round(freed / 1024 ** 3, 2)}
 

@@ -511,3 +511,33 @@ def test_disk_usage(client, config):
     d = client.get("/api/system/disk").json()
     assert d["total"] > d["free"] > 0 and d["clips"] >= 5000 and d["clips_files"] >= 1
     assert d["recordings_limit"] <= d["total"]
+
+
+def test_purge_all_keeps_live_recording_and_clips(client, config):
+    import os
+    import time
+
+    from clipfarm.models import Recording, RecordingStatus
+
+    d = config.paths.recordings
+    d.mkdir(parents=True, exist_ok=True)
+    done, live, orphan, clipf = d / "done.ts", d / "live.ts", d / "old_orphan.ts", config.paths.clips / "k.mp4"
+    clipf.parent.mkdir(parents=True, exist_ok=True)
+    for f in (done, live, orphan, clipf):
+        f.write_bytes(b"\0" * 1000)
+    old = time.time() - 7200
+    os.utime(orphan, (old, old))
+    os.utime(live, (old, old))  # даже «старый» файл идущей записи не трогаем
+    with client.app.state.db.session() as s:
+        st = Streamer(login="pa", display_name="PA")
+        s.add(st)
+        s.flush()
+        s.add(Recording(streamer_id=st.id, started_at=utcnow(), status=RecordingStatus.DONE, file_path=str(done)))
+        s.add(Recording(streamer_id=st.id, started_at=utcnow(), status=RecordingStatus.RECORDING, file_path=str(live)))
+        s.add(Clip(streamer_id=st.id, title="k", score=1, source_start_s=0, source_end_s=1, file_path=str(clipf),
+                   source_path=str(clipf), status=ClipStatus.RENDERED))
+        s.commit()
+    assert client.post("/api/recordings/purge").json()["deleted"] == 0  # без all — не нарезанное не трогаем
+    r = client.post("/api/recordings/purge?all=true").json()
+    assert r["deleted"] == 2
+    assert not done.exists() and not orphan.exists() and live.exists() and clipf.exists()
