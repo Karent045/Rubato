@@ -103,6 +103,11 @@ export interface StreamerStats {
   clips_pending: number;
   clips_published: number;
   last_clip_at: string | null;
+  parts_waiting: number;
+  oldest_wait_min: number | null;
+  render_waiting: number;
+  last_analysis_at: string | null;
+  last_analysis_error: string | null;
 }
 
 export interface StreamerOverview {

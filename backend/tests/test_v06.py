@@ -541,3 +541,29 @@ def test_purge_all_keeps_live_recording_and_clips(client, config):
     r = client.post("/api/recordings/purge?all=true").json()
     assert r["deleted"] == 2
     assert not done.exists() and not orphan.exists() and live.exists() and clipf.exists()
+
+
+def test_editor_round_robin_between_streamers(config):
+    from clipfarm.models import Recording, RecordingStatus
+    from clipfarm.workers.editor import EditorWorker
+
+    app = create_app(config, start_workers=False)
+    db = app.state.db
+    old = utcnow() - timedelta(hours=3)
+    with db.session() as s:
+        a = Streamer(login="a1", display_name="A")
+        b = Streamer(login="b1", display_name="B")
+        s.add_all([a, b])
+        s.flush()
+        s.add(Recording(streamer_id=a.id, started_at=old - timedelta(minutes=10), status=RecordingStatus.PROCESSED,
+                        kind="live", duration_s=600, file_path="x.ts", analyzed_at=utcnow() - timedelta(minutes=1)))
+        for k in range(3):
+            s.add(Recording(streamer_id=a.id, started_at=old + timedelta(minutes=10 * k), status=RecordingStatus.DONE,
+                            kind="live", duration_s=600, file_path="x.ts"))
+        rb = Recording(streamer_id=b.id, started_at=utcnow() - timedelta(minutes=40), status=RecordingStatus.DONE,
+                       kind="live", duration_s=600, file_path="x.ts")
+        s.add(rb)
+        s.commit()
+        rb_id = rb.id
+    w = EditorWorker(db, config.paths, None, app.state.secrets)
+    assert w.next_recording() == rb_id  # B ещё не обрабатывали — идёт раньше, хотя у A части старше

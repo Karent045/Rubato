@@ -10,14 +10,20 @@ import asyncio
 import logging
 from datetime import timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from ..config import Paths
 from ..db import Database, utcnow
 from ..models import Recording, RecordingStatus, Streamer, Task, TaskKind, TaskStatus
 from ..secrets import SecretStore
 from ..services import locks
-from ..services.moments import TwitchService, analyze_recording, make_llm, make_scan, make_speech
+from ..services.moments import (
+    TwitchService,
+    analyze_recording,
+    make_llm,
+    make_scan,
+    make_speech,
+)
 
 log = logging.getLogger("clipfarm.editor")
 OWNER = "editor"
@@ -66,11 +72,21 @@ class EditorWorker:
             q = (select(Recording).join(Streamer).where(
                 Recording.status == RecordingStatus.DONE, Streamer.enabled.is_(True), Streamer.edit_enabled.is_(True),
             ).order_by(Recording.started_at))
-            for r in s.scalars(q.limit(50)):
+            ready: dict[int, list[Recording]] = {}
+            for r in s.scalars(q.limit(300)):
                 end = r.started_at + timedelta(seconds=r.duration_s or 0)
                 if r.kind != "live" or end <= cutoff:
-                    return r.id
-        return None
+                    ready.setdefault(r.streamer_id, []).append(r)
+            if not ready:
+                return None
+            # по кругу между стримерами: долгая очередь одного не задерживает остальных
+            last = dict(s.execute(select(Recording.streamer_id, func.max(Recording.analyzed_at))
+                                  .where(Recording.streamer_id.in_(list(ready))).group_by(Recording.streamer_id)).all())
+            epoch = utcnow() - timedelta(days=3650)
+            sid = min(ready, key=lambda k: last.get(k) or epoch)
+            parts = ready[sid]
+            # сильно отстали (> часа эфира) — сначала свежие части: ролики нужнее, пока стрим горячий
+            return (parts[-1] if len(parts) > 6 else parts[0]).id
 
     def process(self, rec_id: int) -> int:
         with self.db.session() as s:

@@ -58,6 +58,7 @@ function StreamerCard({ o, onOpen }: { o: StreamerOverview; onOpen: () => void }
         <span>Ждут: <b className="text-slate-200">{o.stats.clips_pending}</b></span>
         <span>Опубликовано: <b className="text-slate-200">{o.stats.clips_published}</b></span>
       </div>
+      <QueueLine st={o.stats} />
 
       {live && <ClipNowButton streamerId={s.id} />}
       <HealthBadge problems={o.problems} />
@@ -148,4 +149,39 @@ export function OverviewPage({
       <FarmStats onOpenStreamer={onOpen} />
     </div>
   );
+}
+
+/** Что сейчас в работе: части записи в очереди на поиск моментов и ролики в очереди на монтаж. */
+function QueueLine({ st }: { st: StreamerOverview["stats"] }) {
+  const lag = st.oldest_wait_min ?? 0;
+  if (!st.parts_waiting && !st.render_waiting && !st.last_analysis_error) {
+    return st.last_analysis_at ? (
+      <div className="text-xs text-muted">Последний поиск моментов: {relativeTime(st.last_analysis_at)}</div>
+    ) : null;
+  }
+  return (
+    <div className="space-y-1 rounded-lg bg-bg/60 px-3 py-2 text-xs">
+      {st.parts_waiting > 0 && (
+        <div className={lag > 40 ? "text-amber-300" : "text-slate-300"}>
+          ⏳ Ждут поиска моментов: <b>{st.parts_waiting}</b> {plural(st.parts_waiting, "часть", "части", "частей")} записи
+          {lag > 0 && <> · отставание {lag} мин</>}
+          {lag > 40 && " — сервер не успевает, лучше оставить меньше стримеров"}
+        </div>
+      )}
+      {st.render_waiting > 0 && (
+        <div className="text-slate-300">
+          🎬 В очереди монтажа: <b>{st.render_waiting}</b> {plural(st.render_waiting, "ролик", "ролика", "роликов")}
+        </div>
+      )}
+      {st.last_analysis_error && <div className="text-red-300">⚠️ Ошибка поиска моментов: {st.last_analysis_error}</div>}
+      {st.last_analysis_at && <div className="text-muted">Последний поиск: {relativeTime(st.last_analysis_at)}</div>}
+    </div>
+  );
+}
+
+function plural(n: number, one: string, few: string, many: string): string {
+  const m10 = n % 10, m100 = n % 100;
+  if (m10 === 1 && m100 !== 11) return one;
+  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
+  return many;
 }

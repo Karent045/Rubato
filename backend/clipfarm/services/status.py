@@ -13,6 +13,7 @@ from ..models import (
     Clip,
     ClipStatus,
     Recording,
+    RecordingStatus,
     Streamer,
     TaskKind,
     TaskStatus,
@@ -75,7 +76,19 @@ def stats_for(s: Session, streamer_id: int) -> StreamerStats:
     by_status = {st: n for st, n in rows}
     # func.max наследует тип колонки (UTCDateTime) → приходит aware datetime
     last_clip = s.scalar(select(func.max(Clip.created_at)).where(Clip.streamer_id == streamer_id))
+    waiting, oldest = s.execute(select(func.count(Recording.id), func.min(Recording.started_at)).where(
+        Recording.streamer_id == streamer_id, Recording.status == RecordingStatus.DONE)).one()
+    render_waiting = s.scalar(select(func.count(Clip.id)).where(
+        Clip.streamer_id == streamer_id, Clip.render_status.in_(("queued", "rendering")))) or 0
+    last = s.execute(select(Recording.analyzed_at, Recording.error).where(
+        Recording.streamer_id == streamer_id, Recording.status.in_((RecordingStatus.PROCESSED, RecordingStatus.ERROR)),
+        Recording.analyzed_at.is_not(None) | Recording.error.is_not(None)).order_by(Recording.started_at.desc()).limit(1)).first()
     return StreamerStats(
+        parts_waiting=waiting or 0,
+        oldest_wait_min=int((utcnow() - oldest).total_seconds() // 60) if oldest else None,
+        render_waiting=render_waiting,
+        last_analysis_at=last[0] if last else None,
+        last_analysis_error=(last[1] or None) if last else None,
         recordings=rec_count or 0,
         last_recording_at=rec_last,
         clips_total=sum(by_status.values()),

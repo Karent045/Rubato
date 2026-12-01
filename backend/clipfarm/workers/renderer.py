@@ -8,9 +8,10 @@ import logging
 import os
 import shutil
 import tempfile
+from datetime import timedelta
 from pathlib import Path
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 
 from ..config import Paths
 from ..db import Database, utcnow
@@ -75,7 +76,17 @@ class RenderWorker:
 
     def _next(self) -> int | None:
         with self.db.session() as s:
-            return s.scalar(select(Clip.id).where(Clip.render_status == "queued").order_by(Clip.updated_at).limit(1))
+            queued = list(s.execute(select(Clip.id, Clip.streamer_id).where(Clip.render_status == "queued")
+                                    .order_by(Clip.updated_at).limit(300)).all())
+            if not queued:
+                return None
+            # по кругу между стримерами (как и анализ)
+            sids = {sid for _, sid in queued}
+            last = dict(s.execute(select(Clip.streamer_id, func.max(Clip.rendered_at))
+                                  .where(Clip.streamer_id.in_(sids)).group_by(Clip.streamer_id)).all())
+            epoch = utcnow() - timedelta(days=3650)
+            pick = min(sids, key=lambda k: last.get(k) or epoch)
+            return next(cid for cid, sid in queued if sid == pick)
 
     def render_one(self, clip_id: int) -> None:
         self._cancel_ids.discard(clip_id)

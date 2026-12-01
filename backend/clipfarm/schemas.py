@@ -185,6 +185,12 @@ class StreamerStats(BaseModel):
     clips_pending: int = 0  # ждут публикации
     clips_published: int = 0
     last_clip_at: datetime | None = None
+    # очередь: сколько частей записи ждут поиска моментов и сколько роликов ждут монтажа
+    parts_waiting: int = 0
+    oldest_wait_min: int | None = None
+    render_waiting: int = 0
+    last_analysis_at: datetime | None = None
+    last_analysis_error: str | None = None
 
 
 class StreamerOverview(BaseModel):
