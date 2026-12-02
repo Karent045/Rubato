@@ -371,6 +371,8 @@ class AppSettings(BaseModel):
     recordings_dir: str | None = None  # None = папка по умолчанию в данных приложения
     clips_dir: str | None = None
     disk_limit_gb: int = Field(default=200, ge=5, le=100_000)
+    # Качество записи стримов. auto: 720p на слабом сервере, иначе лучшее
+    record_quality: Literal["auto", "best", "1080p", "720p", "480p"] = "auto"
     # Через сколько часов после нарезки удалять запись (ролики остаются). 0 — хранить до лимита диска.
     recordings_keep_h: int = Field(default=0, ge=0, le=720)
     autostart: bool = False

@@ -79,6 +79,7 @@ const EVENT_KIND: Record<string, Kind> = {
   render_failed: "error",
   music_connected: "success",
   marker: "info",
+  disk_low: "error",
   telegram_linked: "success",
 };
 const EVENT_TITLE: Record<string, string> = {
@@ -92,6 +93,7 @@ const EVENT_TITLE: Record<string, string> = {
   render_failed: "Ошибка монтажа",
   music_connected: "Rubato подключён",
   marker: "📍 Клип сейчас!",
+  disk_low: "Мало места на диске",
   telegram_linked: "Telegram привязан",
 };
 

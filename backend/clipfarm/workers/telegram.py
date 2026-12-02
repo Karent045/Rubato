@@ -47,6 +47,7 @@ NOTIFY = {
     "publish_failed": "❌",
     "account_expired": "🔑",
     "marker": "📍",
+    "disk_low": "💾",
 }
 
 HELP = (

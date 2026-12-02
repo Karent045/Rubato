@@ -194,6 +194,18 @@ function SettingsForm({ initial }: { initial: AppSettingsOut }) {
           <input type="number" min={5} className={inputCls} value={f.disk_limit_gb} onChange={(e) => set("disk_limit_gb", Number(e.target.value))} />
         </Field>
         <Field
+          label="Качество записи"
+          hint="720p занимает примерно вдвое меньше места и вдвое легче для сервера. Для вертикальных роликов разницы почти не видно. «Авто» — 720p на слабом сервере (меньше 1.5 CPU), иначе лучшее."
+        >
+          <select className={inputCls} value={f.record_quality} onChange={(e) => set("record_quality", e.target.value as AppSettings["record_quality"])}>
+            <option value="auto">Авто</option>
+            <option value="best">Лучшее (1080p60)</option>
+            <option value="1080p">1080p</option>
+            <option value="720p">720p — экономно</option>
+            <option value="480p">480p — минимум места</option>
+          </select>
+        </Field>
+        <Field
           label="Записи после нарезки"
           hint="Ролики, их исходники и субтитры остаются всегда. Запись нужна только для ручной нарезки на Таймлайне и повторного анализа."
         >

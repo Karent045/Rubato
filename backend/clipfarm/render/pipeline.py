@@ -316,7 +316,10 @@ def build(spec: RenderSpec, out: Path, work: Path, ffmpeg: str, *, preview_at: f
     if enc == "h264_nvenc":
         args += ["-c:v", "h264_nvenc", "-preset", "p6" if spec.quality == "best" else "p4", "-cq", "20", "-b:v", "0"]
     else:
-        args += ["-c:v", "libx264", "-preset", "medium" if spec.quality == "best" else "veryfast", "-crf", "20"]
+        from ..services.media import low_power
+
+        preset = "medium" if spec.quality == "best" else ("superfast" if low_power() else "veryfast")
+        args += ["-c:v", "libx264", "-preset", preset, "-crf", "20"]
         # Слабый сервер (Render Starter, 512 МБ): меньше потоков — меньше памяти на буферы кодера.
         threads = os.environ.get("CLIPFARM_FFMPEG_THREADS")
         if threads and threads.isdigit():

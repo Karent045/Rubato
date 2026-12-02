@@ -273,6 +273,7 @@ export interface AppSettings {
   clips_dir: string | null;
   disk_limit_gb: number;
   recordings_keep_h: number;
+  record_quality: "auto" | "best" | "1080p" | "720p" | "480p";
   autostart: boolean;
   minimize_to_tray: boolean;
   llm_provider: "openai" | "anthropic" | "openai_compatible";

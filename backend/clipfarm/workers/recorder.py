@@ -20,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import BinaryIO
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from ..config import Paths
 from ..db import Database, utcnow
@@ -55,7 +55,24 @@ def streamlink_opener(url: str) -> BinaryIO:
     streams = session.streams(url)
     if not streams:
         raise OfflineError("Поток недоступен (стрим закончился или канал закрыт)")
-    return streams["best"].open()  # type: ignore[return-value]
+    return streams[pick_quality(streams, RECORD_QUALITY[0])].open()  # type: ignore[return-value]
+
+
+# Качество записи: best / 1080p / 720p / 480p; auto — 720p на слабом сервере (в 2 раза меньше места и CPU)
+RECORD_QUALITY = ["auto"]
+
+
+def pick_quality(streams, want: str) -> str:
+    from ..services.media import low_power
+
+    if want == "auto":
+        want = "720p" if low_power() else "best"
+    prefs = {
+        "1080p": ["1080p60", "1080p", "936p60", "900p60", "best"],
+        "720p": ["720p", "720p60", "best"],
+        "480p": ["480p", "480p30", "360p", "worst"],
+    }.get(want, ["best"])
+    return next((q for q in prefs if q in streams), "best")
 
 
 class OfflineError(Exception):
@@ -283,7 +300,7 @@ class RecorderWorker:
             if sess.kind == "live" and sid not in wanted_ids:
                 sess.stop()
 
-        if time.time() - self._last_cleanup > 600:
+        if time.time() - self._last_cleanup > 180:
             self._last_cleanup = time.time()
             await asyncio.to_thread(self.cleanup)
 
@@ -401,31 +418,50 @@ class RecorderWorker:
     # ---------- автоочистка ----------
 
     def cleanup(self) -> int:
-        """Резервные записи — удаляем после срока хранения; всё — при превышении лимита диска."""
+        """Резервные записи — после срока хранения; при нехватке места — сначала нарезанные, потом самые старые
+        не нарезанные (сервер не успел их разобрать — лучше потерять старое, чем упасть с полным диском)."""
+        import shutil
+
         removed = 0
         with self.db.session() as s:
             cfg = settings_store.load_settings(s)
+            RECORD_QUALITY[0] = cfg.record_quality
             now = utcnow()
-            expired = s.scalars(select(Recording).where(Recording.delete_after.is_not(None), Recording.delete_after < now,
-                                                        Recording.status == RecordingStatus.PROCESSED))
-            for r in expired:
+            for r in s.scalars(select(Recording).where(Recording.delete_after.is_not(None), Recording.delete_after < now,
+                                                       Recording.status == RecordingStatus.PROCESSED)):
                 removed += self._delete_files(r)
-            limit = cfg.disk_limit_gb * 1024 ** 3
-            try:  # маленький диск сервера: записям — не больше 60% его объёма (остальное — ролики и база)
-                import shutil
-
-                limit = min(limit, int(shutil.disk_usage(self.paths.root).total * 0.6))
+            # ошибочные части старше 3 ч уже никто не разберёт
+            for r in s.scalars(select(Recording).where(Recording.status == RecordingStatus.ERROR,
+                                                       Recording.started_at < now - timedelta(hours=3))):
+                removed += self._delete_files(r)
+            try:
+                du = shutil.disk_usage(self.paths.root)
+                limit = min(cfg.disk_limit_gb * 1024 ** 3, int(du.total * 0.6))
+                min_free = max(2 * 1024 ** 3, int(du.total * 0.1))
+                free = du.free
             except OSError:
-                pass
-            total = s.scalar(select(func.coalesce(func.sum(Recording.size_bytes), 0)).where(
-                Recording.status.in_((RecordingStatus.DONE, RecordingStatus.PROCESSED)))) or 0
-            if total > limit:
-                for r in s.scalars(select(Recording).where(Recording.status == RecordingStatus.PROCESSED)
-                                   .order_by(Recording.started_at)):
-                    if total <= limit * 0.9:
+                limit, min_free, free = cfg.disk_limit_gb * 1024 ** 3, 0, 1 << 62
+            rows = list(s.scalars(select(Recording).where(Recording.status.in_(
+                (RecordingStatus.DONE, RecordingStatus.PROCESSED, RecordingStatus.ERROR))).order_by(Recording.started_at)))
+            sizes = {r.id: (Path(r.file_path).stat().st_size if r.file_path and Path(r.file_path).is_file() else 0)
+                     for r in rows}
+            total = sum(sizes.values())
+            dropped_new = 0
+            for want in (RecordingStatus.PROCESSED, RecordingStatus.ERROR, RecordingStatus.DONE):
+                for r in rows:
+                    if total <= limit * 0.9 and free >= min_free:
                         break
-                    total -= r.size_bytes or 0
+                    if r.status != want or r.status == RecordingStatus.DELETED:
+                        continue
+                    if want == RecordingStatus.DONE and r.started_at > now - timedelta(minutes=30):
+                        continue  # свежие части не трогаем — их сейчас будут резать
+                    total -= sizes[r.id]
+                    free += sizes[r.id]
                     removed += self._delete_files(r)
+                    dropped_new += want == RecordingStatus.DONE
+            if dropped_new:
+                log.warning("Мало места: удалено %d старых частей, которые сервер не успел нарезать. "
+                            "Уменьшите число стримеров или «роликов в час»", dropped_new, extra={"event": "disk_low"})
         if removed:
             log.info("Автоочистка: удалено записей %d", removed)
         return removed

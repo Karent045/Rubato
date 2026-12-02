@@ -567,3 +567,46 @@ def test_editor_round_robin_between_streamers(config):
         rb_id = rb.id
     w = EditorWorker(db, config.paths, None, app.state.secrets)
     assert w.next_recording() == rb_id  # B ещё не обрабатывали — идёт раньше, хотя у A части старше
+
+
+def test_cleanup_drops_old_uncut_parts_when_disk_full(config, monkeypatch):
+    import shutil as _sh
+    from collections import namedtuple
+
+    from clipfarm.models import Recording, RecordingStatus
+
+    app = create_app(config, start_workers=False)
+    d = config.paths.recordings
+    d.mkdir(parents=True, exist_ok=True)
+    now = utcnow()
+    with app.state.db.session() as s:
+        st = Streamer(login="cl", display_name="CL")
+        s.add(st)
+        s.flush()
+        files = []
+        for k, (status, age) in enumerate([(RecordingStatus.DONE, 300), (RecordingStatus.DONE, 200),
+                                           (RecordingStatus.PROCESSED, 100), (RecordingStatus.DONE, 5)]):
+            f = d / f"p{k}.ts"
+            f.write_bytes(b"\0" * 1000)
+            files.append(f)
+            s.add(Recording(streamer_id=st.id, started_at=now - timedelta(minutes=age), status=status,
+                            file_path=str(f), size_bytes=1000, kind="live"))
+        s.commit()
+    DU = namedtuple("DU", "total used free")
+    # диск почти полный: свободно 1 ГБ из 20
+    monkeypatch.setattr(_sh, "disk_usage", lambda p: DU(20 * 1024 ** 3, 19 * 1024 ** 3, 1 * 1024 ** 3))
+    with TestClient(app):
+        removed = app.state.recorder.cleanup()
+    # нарезанная и все старые не нарезанные удалены, свежая (5 мин) — нет
+    assert removed == 3
+    assert [f.exists() for f in files] == [False, False, False, True]
+
+
+def test_pick_quality():
+    from clipfarm.workers.recorder import pick_quality
+
+    streams = {"best": 1, "1080p60": 1, "720p60": 1, "720p": 1, "480p": 1, "worst": 1}
+    assert pick_quality(streams, "720p") == "720p"
+    assert pick_quality({"best": 1, "720p60": 1}, "720p") == "720p60"
+    assert pick_quality(streams, "best") == "best"
+    assert pick_quality({"best": 1}, "480p") == "best"

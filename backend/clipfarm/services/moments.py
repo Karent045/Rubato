@@ -126,7 +126,7 @@ def extract(ffmpeg: str, files: list[Path], start: float, duration: float, out: 
         inp = ["-f", "concat", "-safe", "0", "-ss", f"{start:.2f}", "-i", str(lst)]
     r = subprocess.run(
         [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", *inp, "-t", f"{duration:.2f}", "-map", "0:v:0", "-map", "0:a:0?",
-         "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
+         "-c:v", "libx264", "-preset", "ultrafast" if media.low_power() else "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
          "-movflags", "+faststart", str(out)],
         capture_output=True, text=True, timeout=600, creationflags=_NO_WINDOW,
     )

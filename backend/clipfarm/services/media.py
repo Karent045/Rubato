@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import json
 import logging
 import re
@@ -99,3 +100,29 @@ def is_inside(child: Path, parent: Path) -> bool:
         return True
     except (ValueError, OSError):
         return False
+
+
+def effective_cpus() -> float:
+    """Сколько процессоров реально доступно (учитывает лимит контейнера, напр. Render Starter = 0.5)."""
+    try:
+        quota, period = Path("/sys/fs/cgroup/cpu.max").read_text().split()[:2]
+        if quota != "max":
+            return max(0.1, int(quota) / int(period))
+    except (OSError, ValueError):
+        pass
+    try:  # cgroup v1
+        q = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text())
+        p = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text())
+        if q > 0:
+            return max(0.1, q / p)
+    except (OSError, ValueError):
+        pass
+    return float(os.cpu_count() or 1)
+
+
+def low_power() -> bool:
+    """Слабый сервер: пишем 720p, кодируем быстрее. CLIPFARM_LOW_POWER=1/0 — принудительно."""
+    env = os.environ.get("CLIPFARM_LOW_POWER")
+    if env in ("0", "1"):
+        return env == "1"
+    return effective_cpus() < 1.5
