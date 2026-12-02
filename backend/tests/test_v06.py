@@ -610,3 +610,39 @@ def test_pick_quality():
     assert pick_quality({"best": 1, "720p60": 1}, "720p") == "720p60"
     assert pick_quality(streams, "best") == "best"
     assert pick_quality({"best": 1}, "480p") == "best"
+
+
+def test_emergency_free_space_on_start(config, monkeypatch):
+    import os
+    import shutil as _sh
+    from collections import namedtuple
+
+    from clipfarm.__main__ import emergency_free_space
+
+    d = config.paths.recordings / "s"
+    d.mkdir(parents=True, exist_ok=True)
+    olds = []
+    for k in range(3):
+        f = d / f"r{k}.ts"
+        f.write_bytes(b"\0" * 10)
+        os.utime(f, (1000 + k, 1000 + k))
+        olds.append(f)
+    clipf = config.paths.clips / "c.mp4"
+    clipf.parent.mkdir(parents=True, exist_ok=True)
+    clipf.write_bytes(b"\0")
+    DU = namedtuple("DU", "total used free")
+    state = {"free": 0}
+
+    def fake_du(p):
+        return DU(100, 100 - state["free"], state["free"])
+
+    real_unlink = type(olds[0]).unlink
+
+    def unlink(self, *a, **k):
+        real_unlink(self, *a, **k)
+        state["free"] += 1
+
+    monkeypatch.setattr(_sh, "disk_usage", fake_du)
+    monkeypatch.setattr(type(olds[0]), "unlink", unlink)
+    assert emergency_free_space(config.paths, need=2) == 2
+    assert [f.exists() for f in olds] == [False, False, True] and clipf.exists()

@@ -31,6 +31,31 @@ def _watch_parent(pid: int, server: uvicorn.Server) -> None:
         time.sleep(2)
 
 
+def emergency_free_space(paths: Paths, need: int = 2 * 1024 ** 3) -> int:
+    """Диск забит под завязку — база не откроется и сервер не стартует. До запуска удаляем самые старые
+    записи стримов (только .ts в папке записей; ролики и база не трогаются), пока не освободится need байт."""
+    import shutil
+
+    try:
+        if shutil.disk_usage(paths.root).free >= need or not paths.recordings.is_dir():
+            return 0
+    except OSError:
+        return 0
+    files = sorted((f for f in paths.recordings.rglob("*") if f.is_file() and f.suffix.lower() in (".ts", ".part")),
+                   key=lambda f: f.stat().st_mtime)
+    removed = 0
+    for f in files:
+        if shutil.disk_usage(paths.root).free >= need:
+            break
+        try:
+            f.unlink()
+            removed += 1
+        except OSError:
+            pass
+    print(f"[clipfarm] Диск был полон: удалено старых записей {removed}, ролики и база на месте", file=sys.stderr)
+    return removed
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="clipfarm")
     p.add_argument("--host", default=os.environ.get("CLIPFARM_HOST", "127.0.0.1"))
@@ -58,6 +83,7 @@ def main(argv: list[str] | None = None) -> int:
         web_dir=Path(args.web_dir).resolve() if args.web_dir else None,
         public_url=os.environ.get("CLIPFARM_PUBLIC_URL") or None,
     )
+    emergency_free_space(config.paths)
     app = create_app(config)
     server = uvicorn.Server(
         uvicorn.Config(app, host=args.host, port=args.port, log_level="info", access_log=False, log_config=None)
